@@ -323,6 +323,7 @@ class Collection:
         self.songs = {}
         self.log_sig, self.log_rows, self.log_latest, self.log_moved, self.log_first = None, [], {}, {}, {}
         self.log_done, self.log_back = set(), {}
+        self.renamed, self.plays_now = {}, {}  # older name -> the name it was written under (from the log); each song's count by its name now
         self.list_sig, self.list_reasons = None, {}
         self.labels = None
         self.decisions, self.decisions_sig, self.decisions_broken = {}, None, False
@@ -500,7 +501,7 @@ class Collection:
             st = os.stat(path)
         except (OSError, TypeError, ValueError):
             self.log_sig, self.log_rows, self.log_latest, self.log_moved, self.log_first = None, [], {}, {}, {}
-            self.log_done, self.log_back = set(), {}
+            self.log_done, self.log_back, self.renamed = set(), {}, {}
             return
         sig = (st.st_mtime_ns, st.st_size)
         if sig == self.log_sig:
@@ -524,7 +525,38 @@ class Collection:
                 for known_as in filter(None, (src, log_name(r))):
                     first.setdefault(known_as, r["date"])
         self.log_sig, self.log_rows, self.log_latest, self.log_moved, self.log_first = sig, rows, latest, moved, first
+        renamed = {}
+        for r in rows:  # what each written song was called before: its download's name, or the name it had before a rename (the latest row about a name wins)
+            if (r.get("status") or "") == "ok" or (r.get("status") or "").startswith("check"):
+                was, now = tags_key(r.get("src_artist"), r.get("src_title"), r.get("src")), tags_key(r.get("artist"), r.get("title"), r.get("dest"))
+                if was and now and was != now:
+                    renamed[was] = now
+        self.renamed = renamed
         self.log_done, self.log_back = tagwriter.written_sources(rows, key=lambda src: norm(src) if src else "")  # one taken back out because the match was wrong is waiting again
+
+    def current_key(self, key, keep, known):
+        """The name a song kept under `key` goes by now, following the renames in the log: unless a song in your library still has that name (`keep`),
+        and only to a song that's here (`known`). Otherwise `key` itself: a match taken back out of the library leaves its download's count where it was."""
+        end, seen = key, set()
+        while end not in keep and end in self.renamed and end not in seen:
+            seen.add(end)
+            end = self.renamed[end]
+        return end if end in known else key
+
+    def _count_plays(self):
+        """Each song's count, by its name now: plays it had under an older name (its download before Curate wrote it, the name before a rename) are its own."""
+        keys = {sid: play_key(s) for sid, s in self.songs.items()}
+        library, known, now = {keys[sid] for sid, s in self.songs.items() if s["area"] == "library"}, set(keys.values()), {}
+        for k, v in self.plays.items():
+            name = self.current_key(k, library, known)
+            was = now.get(name)
+            now[name] = dict(v) if not was else dict(was, plays=was["plays"] + v["plays"], first=min(filter(None, (was.get("first"), v.get("first"))), default=""),
+                                                      last=max(filter(None, (was.get("last"), v.get("last"))), default=""))
+        self.plays_now = now
+        for sid, s in self.songs.items():
+            heard = now.get(keys[sid])
+            s.update(plays=heard["plays"] if heard else 0, played=str(heard.get("last") or "") if heard else "")
+        return library, known
 
     def _first_seen(self, row, otherwise=""):
         if not row:
@@ -637,6 +669,7 @@ class Collection:
                         continue
                     songs[song["id"]] = song
             self.songs = songs
+            self._count_plays()
             if opened or any(n not in seen for n in self.parsed):  # kept for the next start, so it needn't open every file again
                 self._save_parsed(seen)
 
@@ -667,8 +700,7 @@ class Collection:
                     bytes=st.st_size, cover=info["cover"], v=str(st.st_mtime_ns), link=link, done=area == "inbox" and norm(path) in self.log_done,
                     added=self._first_seen(row, (row or {}).get("date", "")), was=os.path.basename((row or {}).get("src", "")),
                     notes=(row or {}).get("notes", ""), trust=trust_of(row), label="", country="", format="", tracks=0, also=[], wide=False, _path=path, _rel=rel, _tagless=info.get("tagless", False))
-        heard = self.plays.get(play_key(song))
-        song.update(plays=heard["plays"] if heard else 0, played=str(heard.get("last") or "") if heard else "", lufs=self.levels.get(level_key(song)))
+        song.update(plays=0, played="", lufs=self.levels.get(level_key(song)))  # (the count comes once every song is read: _count_plays)
         m, record = re.search(r"discogs\.com/(release|master)/(\d{1,12})(?!\d)", link), None
         if m and self.labels:
             record = self.labels[0 if m[1] == "release" else 1].get(int(m[2]))
@@ -911,17 +943,21 @@ class Collection:
             song = self.songs.get(str(song_id))
             if not song:
                 return dict(error="unknown song")
-            key, now = play_key(song), datetime.datetime.now().isoformat(timespec="seconds")
-            was = self.plays.get(key) or {}
-            entry = dict(song=f"{song['artist']} - {song['title']}".strip(" -") or song["file"], plays=was.get("plays", 0) + 1, first=was.get("first") or now, last=now)
+            library, known = self._count_plays()  # (the counts as the file has them now)
+            key, now = self.current_key(play_key(song), library, known), datetime.datetime.now().isoformat(timespec="seconds")
+            was = self.plays_now.get(key) or {}
+            named = next((s for s in self.songs.values() if s["area"] == "library" and play_key(s) == key), song)
+            entry = dict(song=f"{named['artist']} - {named['title']}".strip(" -") or named["file"], plays=was.get("plays", 0) + 1, first=was.get("first") or now, last=now)
+            kept = {k: v for k, v in self.plays.items() if k == key or self.current_key(k, library, known) != key}  # counts under its older names are folded into this one
+            kept[key] = entry
             path = plays_path(self.paths)
             try:
                 os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-                saving.write(path, lambda f: json.dump({**self.plays, key: entry}, f, ensure_ascii=False, indent=1), encoding="utf-8", errors="replace")
+                saving.write(path, lambda f: json.dump(kept, f, ensure_ascii=False, indent=1), encoding="utf-8", errors="replace")
             except OSError as ex:
                 return dict(error=f"Couldn't save that play: {ex}")
-            self.plays[key] = entry
-            song.update(plays=entry["plays"], played=now)
+            self.plays = kept
+            self._count_plays()
             return dict(plays=entry["plays"], played=now)
 
     def _measured(self, song_id, word, kept, read, path_of, measure):
@@ -1387,6 +1423,19 @@ def name_key(artist, title):
 
 def log_name(row):
     return name_key(row.get("artist"), row.get("title"))
+
+
+def tags_key(artist, title, file_name):
+    """The play key of a file the log names, as play_key works it out for a song: from its tags, or, with none, from its file's name the way the
+    library reader takes it ("Artist - Title"). "" when nothing in it has letters."""
+    stem = os.path.splitext(os.path.basename(str(file_name or "").replace("\\", "/")))[0]
+    artist, title = library._clean_name(str(artist or "")), library._clean_name(str(title or ""))
+    if not title:
+        if " - " in stem and not artist:
+            artist, title = [s.strip() for s in stem.split(" - ", 1)]
+        else:
+            title = stem
+    return name_key(artist, title) if artist and title else text_key(stem)
 
 
 def play_key(song):

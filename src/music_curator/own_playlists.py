@@ -31,10 +31,17 @@ def well_formed(saved):
     return kept if kept or not saved else None
 
 
-def _by_name(songs):
-    index = {}
+def _by_name(songs, collection=None):
+    songs, index = list(songs), {}
     for s in songs:
         index.setdefault(play_key(s), []).append(s)
+    if collection is not None:  # a song renamed since it went into a playlist is found under its name now (the log says which)
+        library = {play_key(s) for s in songs if s["area"] == "library"}
+        for old in collection.renamed:
+            if old not in index:
+                now = collection.current_key(old, library, index)
+                if now != old:
+                    index[old] = index[now]
     return index
 
 
@@ -45,7 +52,7 @@ def _song_of(entry, index):
 
 def listed(collection):
     """Your playlists as the page needs them, A to Z: the songs that are here, and the names of those that aren't."""
-    index, out = _by_name(collection.songs.values()), []
+    index, out = _by_name(collection.songs.values(), collection), []
     for list_id, p in collection.own.items():
         found = [(e, _song_of(e, index)) for e in p["entries"]]
         out.append(dict(id=list_id, name=p["name"], ids=list(dict.fromkeys(s["id"] for _, s in found if s)), away=[e["name"] for e, s in found if not s], description=p.get("description", "")))
@@ -315,5 +322,5 @@ def handle(collection, route, body):
         return dict(new=new, add=add, remove=remove, move=move, rename=rename, describe=describe, delete=delete)[what](draft)
 
     with collection.lock:
-        songs, index = picked(collection, body.get("ids")), _by_name(collection.songs.values())
+        songs, index = picked(collection, body.get("ids")), _by_name(collection.songs.values(), collection)
         return _change(collection, checked)
