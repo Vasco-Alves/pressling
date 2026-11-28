@@ -1672,12 +1672,14 @@ def serve(port=8765, open_browser=True, lan=False):
             server.lan_at = f"{here}:{candidate}"
         answering = threading.Thread(target=answer, daemon=True)  # from here on it tells a second start who it is; everything else waits until the library has been read
         answering.start()
+        on_close = _finish_on_close(server)  # noqa: F841  (kept for Windows to call)
         collection = None
         if not folders.reason():  # otherwise the page opens on the first-run screen
             print("Reading your library...", flush=True)
             collection = Collection(app_paths())
             collection.refresh()
             saving.sweep(os.path.dirname(collection.paths["decisions"]))  # what a save left behind if the app was killed in the middle of one
+            threading.Thread(target=tagwriter.sweep_temps, args=(collection.paths["library"],), daemon=True).start()  # and a song write (in the background: a start isn't held up)
         if failed:
             raise failed[0]
         server.collection, server.began = collection, time.monotonic()
@@ -1693,12 +1695,51 @@ def serve(port=8765, open_browser=True, lan=False):
         if failed:
             raise failed[0]
     except KeyboardInterrupt:
-        pass
+        if server is not None:
+            _finish_jobs(server)
     finally:  # also when the library couldn't be read: the port must not stay held by a copy that never opens
         if server is not None:
             if answering is not None and answering.is_alive():
                 server.shutdown()
             server.server_close()
+
+
+def _finish_jobs(server, wait_s=120):
+    """Closing while Curate, a swap or a copy runs: each finishes the song in hand and stops, so nothing is left halfway. Ctrl+C again closes at once."""
+    busy = [lock for lock in (getattr(server, "curate_lock", None), getattr(server, "export_lock", None)) if lock is not None and lock.locked()]
+    if not busy:
+        return
+    for stop in (getattr(server, "curate_stop", None), getattr(server, "export_stop", None), getattr(server, "swap_stop", None)):
+        if stop is not None:
+            stop.set()
+    if wait_s > 10:
+        print("Finishing the song in hand, then closing. (Ctrl+C again closes now.)", flush=True)
+    deadline = time.monotonic() + wait_s
+    try:
+        for lock in busy:
+            if lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
+                lock.release()
+    except KeyboardInterrupt:
+        pass
+
+
+def _finish_on_close(server):
+    """On Windows, closing the window (or signing out, or shutting down) leaves a program about five seconds: a song in hand is finished in that time
+    if it can be. Returns what has to be kept for Windows to call later."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
+        def handler(event):
+            if event in (2, 5, 6):  # the window closed, signing out, shutting down
+                _finish_jobs(server, 4.5)
+            return False  # and then as Windows does anyway
+        return handler if ctypes.windll.kernel32.SetConsoleCtrlHandler(handler, True) else None
+    except (OSError, AttributeError, ValueError, TypeError):
+        return None
 
 
 def show_decisions():

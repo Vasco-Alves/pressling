@@ -178,12 +178,13 @@ def start(server, song_id):
     swaps = server.__dict__.setdefault("swaps", {})
     key, paths = song["key"], collection.paths
     swaps[key] = dict(state="fetching")
+    stop = server.swap_stop = threading.Event()  # closing the app stops a download (nothing is moved until the copy is in)
 
     def work():
         try:
             with curate._OneAtATime(os.path.join(os.path.dirname(paths["log"]), "curate.lock"), said="Curate is running on this library in another window. Try again when it's finished."):
                 with samerec.scratch(os.path.join(paths["work"], "fetched")) as folder:
-                    new = fetch(link["url"], folder, how, command)
+                    new = fetch(link["url"], folder, how, command, stop)
                     swaps[key] = dict(state="comparing")
                     result = swap_in(paths, song["_path"], new, link["url"], link.get("why", ""))
                 forget(paths, key, collection)

@@ -245,6 +245,22 @@ class FromThePage(WithASong):
             self.assertIn("Curate is running", swap.start(self.server, self.entry["id"])["error"])
         self.unchanged()
 
+    def test_closing_the_app_during_the_download_stops_it_and_nothing_changes(self):
+        slow = os.path.join(self.root, "slow.py")
+        with open(slow, "w", encoding="utf-8") as f:
+            f.write("import time\ntime.sleep(60)\n")
+        self.assertIsNone(swap.save_setting({"fetch": "command", "command": f'"{sys.executable}" "{slow}" "{{folder}}" "{{url}}"'}))
+        self.assertTrue(swap.start(self.server, self.entry["id"]).get("started"))
+        time.sleep(0.5)  # the download is under way
+        started = time.monotonic()
+        webapp._finish_jobs(self.server, 20)
+        self.assertLess(time.monotonic() - started, 10, "it didn't wait out the download")
+        st = self.wait()
+        self.assertEqual(st["state"], "failed")
+        self.assertIn("didn't finish", st["said"])
+        self.unchanged()
+        self.assertTrue(self.server.curate_lock.acquire(blocking=False))
+
 
 class TheCommand(WithASong):
     def test_pressling_swap_with_a_file_you_have(self):

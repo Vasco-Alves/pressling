@@ -12,6 +12,7 @@ Usage: pressling write <plan.json> [--dry-run]
 
 plan.json: [{"key","src","artist","title","album","year","genre","discogs","cover","notes"}]
 """
+import contextlib
 import csv
 import datetime
 import json
@@ -20,6 +21,7 @@ import re
 import struct
 import subprocess
 import sys
+import time
 import unicodedata
 
 from . import config
@@ -36,6 +38,21 @@ NOT_RIGHT = "you said it wasn't right"  # in that row's notes, with whatever you
 
 
 # ---------------- what the log says ----------------
+
+TEMP_NAME = re.compile(r"\.tmp_[^\\/]*\.(?:mp3|flac|m4a)", re.I)  # what a song is written as before it takes its name (Writer.write)
+
+
+def sweep_temps(library, older_than_s=3600):
+    """Remove what a write left in the library when the app was closed halfway through a song: ".tmp_3.mp3" beside where the song was going.
+    Only that name, and only an old one, since a young one may be a write going on now. Hidden from the app, but a phone sync or another player sees it."""
+    for folder, _, names in os.walk(library or os.devnull):
+        for name in names:
+            if TEMP_NAME.fullmatch(name):
+                path = os.path.join(folder, name)
+                with contextlib.suppress(OSError):
+                    if time.time() - os.path.getmtime(path) > older_than_s:
+                        os.remove(path)
+
 
 def path_key(path):
     """One file's path as one key, whichever way it was written: "D:/Music/a.mp3" and "d:\\music\\A.mp3" are one file on Windows."""
