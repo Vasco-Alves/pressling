@@ -2731,8 +2731,9 @@ async function toggleRecord() {
   if (picture.hidden) return; // the effect went off meanwhile
   const tracks = [...picture.captureStream(30).getVideoTracks()];
   let sound = null;
-  if (wired) { sound = kickContext.createMediaStreamDestination(); deckSources.forEach((s) => s.connect(sound)); tracks.push(...sound.stream.getAudioTracks()); } // the song, as it comes out of the player
-  const letGo = () => { if (sound) deckSources.forEach((s) => { try { s.disconnect(sound); } catch { /* already gone */ } }); tracks.forEach((t) => t.stop()); };
+  const heardFrom = () => (mixNode ? [mixNode] : deckSources); // the mix, before the volume slider: a recording doesn't follow it
+  if (wired) { sound = kickContext.createMediaStreamDestination(); heardFrom().forEach((s) => s.connect(sound)); tracks.push(...sound.stream.getAudioTracks()); } // the song, as it comes out of the player
+  const letGo = () => { if (sound) heardFrom().forEach((s) => { try { s.disconnect(sound); } catch { /* already gone */ } }); tracks.forEach((t) => t.stop()); };
   const type = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"].find((t) => MediaRecorder.isTypeSupported(t));
   let made;
   try { made = new MediaRecorder(new MediaStream(tracks), { ...(type ? { mimeType: type } : {}), videoBitsPerSecond: 6000000 }); }
@@ -3224,8 +3225,9 @@ const GLOWING = ".btn.primary, .play-btn, .pill.on, .chip.on, .icon-btn.active, 
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 let kickOn = store("curator-kick") === "on", flashOn = store("curator-flash") === "on", sparkleOn = store("curator-sparkle") === "on", kickContext = null, kickLevel = null, hatLevel = null, kickWide = null, kickHear = null, kickFrame = 0, deckSources = [];
 const kick = { slow: 0, prev: 0, last: 0, size: 0, volume: -1, moved: 0 }, hat = { slow: 0, prev: 0, last: 0, glint: 0, orb: 0 };
+let deckGains = null, mixNode = null, masterGain = null; // the audio path, once it's wired: a level for each deck, the two together, then the volume slider
 const HEARD_AT = 0.8; // the volume everything that listens was tuned at: where the slider starts
-const hearUp = () => HEARD_AT / Math.max(0.04, +$("#vol").value); // the meters hear the sound after the volume slider. So for them it's turned back to what it is at the usual volume, and a quiet room gets the same picture. Twenty times at most: below that there's next to nothing to hear
+const hearUp = () => HEARD_AT / Math.max(0.04, +$("#vol").value); // (only before the audio path is wired) the meters hear the sound after the volume slider. So for them it's turned back to what it is at the usual volume, and a quiet room gets the same picture. Twenty times at most: below that there's next to nothing to hear
 function soundSince(meter, samples) { // the sound since the last look, so a slow machine that looks less often doesn't miss what came in between
   let lastLook = 0;
   return () => {
@@ -3262,7 +3264,16 @@ async function wireSound() { // true once the sound is going through it and can 
       wide.minDecibels = -90;
       wide.maxDecibels = -15;
       kickWide = wide;
-      deckSources = decks.map((d) => { const source = kickContext.createMediaElementSource(d); source.connect(kickContext.destination); source.connect(hear); return source; }); // kept, so a recording can have the sound too
+      const mix = kickContext.createGain(), master = kickContext.createGain(); // each deck on its own level, then the two together, and the slider last: the meters and a recording hear the mix
+      deckGains = decks.map((d) => { const g = kickContext.createGain(); g.gain.value = deckLevel(d); g.connect(mix); return g; });
+      master.gain.value = Math.max(0, Math.min(1, +$("#vol").value));
+      mix.connect(master);
+      master.connect(kickContext.destination);
+      mix.connect(hear);
+      mixNode = mix;
+      masterGain = master;
+      deckSources = decks.map((d, i) => { const source = kickContext.createMediaElementSource(d); source.connect(deckGains[i]); return source; });
+      setVolume(); // the volume moves off the players onto the path at once: each player at full, its level on its gain
       kickContext.addEventListener("statechange", () => { if (kickContext.state === "suspended" && !audio.paused) kickContext.resume().catch(() => {}); });
       kickLevel = soundSince(meter, new Float32Array(2048));
       hatLevel = soundSince(hatMeter, new Float32Array(1024));
@@ -3642,8 +3653,8 @@ function findKick(now) { // how strong, 0 to 1, or -1 if this moment isn't a kic
   return Math.min(1, level / kick.slow - 1.3);
 }
 function lowNow(now) { // how big the low end is just now as the song has it, not as loud as it's playing: the meter hears the volume too. 0 while that can't be told: two songs crossing, the volume moving, or next to none
-  if (audio.volume !== kick.volume) { kick.volume = audio.volume; kick.moved = now; }
-  const heard = audio.volume * hearUp(); // how much of the song reaches the meter: the slider is taken back out on the way there, even volume and a fade aren't
+  const heard = deckGains ? deckLevel(audio) * HEARD_AT : audio.volume * hearUp(); // how much of the song reaches the meter: even volume and a fade do, the slider doesn't
+  if (heard !== kick.volume) { kick.volume = heard; kick.moved = now; }
   return !outgoing && heard > 0.02 && now - kick.moved > 300 ? kick.prev / heard : 0;
 }
 function findHat(now) { // the same idea at the very top of the sound. They come much quicker than kicks, so the gap allowed is short
@@ -4117,8 +4128,21 @@ function store(k, v) { try { if (v === undefined) return localStorage.getItem(k)
    So the level is set in the middle, not at the quietest song: louder songs come down to it, quieter ones stay as they are. */
 const LEVEL_TARGET = -12, LEVEL_USUAL = -10.5; // LUFS. The second is what to assume about a song until it has been measured
 let evenOn = store("curator-even") === "on", volGain = 1, gainFade = 0;
+function deckLevel(deck) { // a deck's own level, without the slider: even volume and where a crossfade has got to. One with nothing to do is silent
+  if (deck === audio) return Math.max(0, Math.min(1, volGain * fadeIn));
+  if (deck === outgoing) return Math.max(0, Math.min(1, outGain * fadeOut));
+  return 0;
+}
 function setVolume() {
-  const level = (gain, fade) => Math.max(0, Math.min(1, +$("#vol").value * gain * fade));
+  const slider = Math.max(0, Math.min(1, +$("#vol").value));
+  if (deckGains) { // through the audio path: the players stay at full and the levels are on its gains, gliding, so a change never clicks
+    const at = kickContext.currentTime;
+    decks.forEach((d, i) => { d.volume = 1; deckGains[i].gain.setTargetAtTime(deckLevel(d), at, 0.012); });
+    masterGain.gain.setTargetAtTime(slider, at, 0.012);
+    if (kickHear) kickHear.gain.setTargetAtTime(HEARD_AT, at, 0.03); // the meters hear the mix before the slider
+    return;
+  }
+  const level = (gain, fade) => Math.max(0, Math.min(1, slider * gain * fade));
   audio.volume = level(volGain, fadeIn);
   if (outgoing) outgoing.volume = level(outGain, fadeOut);
   if (kickHear) kickHear.gain.setTargetAtTime(hearUp(), kickContext.currentTime, 0.03);
