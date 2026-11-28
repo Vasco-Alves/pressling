@@ -452,6 +452,8 @@ body.fx-full .fx-behind, body.fx-full .fx-behind ~ .fx-knob { display: none; } /
 .fx-title { display: none; }
 body.fx-on .now-info h1, body.fx-on .now-info .by, body.fx-on .now-info .eyebrow, body.fx-on .now-about { text-shadow: 0 1px 14px rgba(0, 0, 0, .85); }
 body.fx-on .now-queue .tracks { background: rgba(8, 9, 12, .62); }
+:root[data-theme="light"] body.fx-on .now-about-song, :root[data-theme="light"] body.fx-on .now-queue .tracks { background: color-mix(in srgb, var(--bg) 80%, transparent); } /* the light theme's boxes over the picture are light, so its dark writing reads */
+:root[data-theme="light"] body.fx-on .now-info h1, :root[data-theme="light"] body.fx-on .now-info .by, :root[data-theme="light"] body.fx-on .now-info .eyebrow, :root[data-theme="light"] body.fx-on .now-about { text-shadow: 0 1px 14px color-mix(in srgb, var(--bg) 90%, transparent); }
 body.fx-full .now-stage, body.fx-full .now-queue, body.fx-full .now-close { visibility: hidden; }
 body.fx-full .fx-title { position: absolute; inset: auto 0 10px 0; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 16px; text-align: center; text-shadow: 0 1px 14px rgba(0, 0, 0, .85); }
 body.fx-full .fx-title strong { font-size: 24px; }
