@@ -290,7 +290,8 @@ says exactly how it would go in, such as **Add as Rom Di Prisco - Menu**, into `
 game's year and cover. Who made a track only comes from a source that lists that very track: the soundtrack on Discogs, at your file's
 length, or the official upload. Wikipedia gives the game's name, year and cover, never a track's composer. With nothing confirming who
 made it, the card offers `<Game> OST - <Track>`; when two games go by the same name, it asks which. You pick, or your agent checks the card
-first. A song whose name doesn't say it's from a game gets **It's game music…** on its card, to name the game.
+first. A song whose name says game or film music (OST, soundtrack, a console's name) gets **It's game music…** on its card, to name the
+game; on any other song it's **It's from a game or film…**, under **I know what this is…**.
 
 **Better copies.** When a better copy of a song has been found (a clearer upload, the full version), To check shows it with **Use found
 version**. Under **Settings → Better copies** you can let Pressling do the swap itself: choose how it fetches the copy, with your own

@@ -19,6 +19,7 @@ function fill(n, attrs, kids) {
 }
 const el = (tag, attrs, ...kids) => fill(document.createElement(tag), attrs, kids); // text always goes in as text, never as HTML
 const svg = (tag, attrs, ...kids) => fill(document.createElementNS(SVGNS, tag), attrs, kids);
+document.addEventListener("error", (e) => { const t = e.target; if (t instanceof HTMLImageElement && t.closest(".mosaic, .four-up, .disc-label, #np-cover")) t.style.visibility = "hidden"; }, true); // a cover that won't load leaves an empty square, not the browser's broken-picture sign (a song's own cover gets a white label instead: coverEl)
 
 const ICONS = {
   dots: "M5 10.4a1.6 1.6 0 1 0 0 3.2a1.6 1.6 0 1 0 0-3.2zM12 10.4a1.6 1.6 0 1 0 0 3.2a1.6 1.6 0 1 0 0-3.2zM19 10.4a1.6 1.6 0 1 0 0 3.2a1.6 1.6 0 1 0 0-3.2z", // More
@@ -53,6 +54,18 @@ const fold = (t) => (t || "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerC
 const songName = (s) => [s.artist, s.title].filter(Boolean).join(" - ");
 const coverUrl = (s) => `/cover/${s.id}?v=${s.v}`;
 const q2 = (o) => new URLSearchParams(Object.entries(o).filter(([, v]) => v !== "" && v !== null && v !== undefined)).toString();
+const exactTime = (iso) => String(iso || "").replace("T", " ").slice(0, 16); // 2026-11-12 23:49, for a tooltip
+function ago(iso) { // when, in words: "just now", "today at 14:02", "16 days ago", and past a month the date. The app keeps times as 2026-11-12T23:49 (local)
+  const then = new Date(iso), day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  if (!iso || isNaN(then)) return iso || "";
+  const mins = Math.round((Date.now() - then) / 60000), days = Math.round((day(new Date()) - day(then)) / 86400000), at = String(iso).slice(11, 16);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${plural(mins, "minute")} ago`;
+  if (days <= 0) return at ? `today at ${at}` : "today";
+  if (days === 1) return at ? `yesterday at ${at}` : "yesterday";
+  if (days < 31) return `${days} days ago`;
+  return then.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+}
 
 function clock(secs) {
   if (secs === null || secs === undefined || !isFinite(secs)) return "–";
@@ -163,14 +176,15 @@ function paintRailLists() { // the space under the menu: Favourites first, then 
     spotify.length ? el("div", { class: "rail-head", title: "Your Spotify playlists, with only the songs you have as files" }, "On Spotify") : null, ...spotify.map((p) => row(p.name, p.name, p.ids.length))].filter(Boolean));
 }
 const playlistChores = () => !extra("spotify") ? 0 : [...waitingToAdd(), ...waitingToTakeOut()].reduce((n, [, d]) => n + lines(d.note).length, 0) + sum(((S.meta.spotify || {}).to_remove || []).map((r) => r.count));
-function badge() {
-  const c = $("#check-count"), a = $("#add-count");
-  if (c) c.textContent = needsYou() || "";
-  if (a) a.textContent = playlistChores() || "";
+function badge() { // the menu's counts are things waiting for you (style.css draws them as badges), and say what they count when pointed at
+  const c = $("#check-count"), a = $("#add-count"), n = needsYou(), m = playlistChores();
+  if (c) { c.textContent = n || ""; c.title = n ? `${plural(n, "song")} waiting for you` : ""; }
+  if (a) { a.textContent = m || ""; a.title = m ? `${plural(m, "song")} to drag in or take out on Spotify` : ""; }
 }
 const lines = (text) => (text || "").split("\n").filter(Boolean);
 const waitingToAdd = () => Object.entries(S.decisions).filter(([, d]) => d.action === "add");
 const waitingToTakeOut = () => Object.entries(S.decisions).filter(([, d]) => d.kind === "unlist" && d.action === "remove"); // songs you said to take out of a Spotify playlist
+const emptyNote = (text, ...more) => el("div", { class: "empty" }, el("p", {}, text), more.some(Boolean) ? el("div", { class: "empty-go" }, more) : null); // nothing to show: a blank record (drawn in style.css), the words, and what you can do about it
 let toastTimer;
 function toast(msg) {
   const t = $("#toast");
@@ -547,7 +561,12 @@ function pageSongs(params) {
       ...(f.from ? [chipOff(f.from === f.to ? `Year: ${f.from}` : `Years: ${f.from}–${f.to}`, () => { f.from = f.to = ""; update(); })] : []),
       ...(NEWEST_FIRST[S.sort.key] && S.sort.dir < 0 ? [chipOff(NEWEST_FIRST[S.sort.key], () => { S.sort = { key: "artist", dir: 1 }; update(); })] : []));
     const own = ownList(f.playlist);
-    if (!list.length) return results.replaceChildren(el("p", { class: "empty" }, own && !own.ids.length ? "Nothing in this playlist yet. Find a song and press + to add it." : Packs.words().empty.songs));
+    if (!list.length) { // and when a search or a filter is why, a way back out of it (a playlist stays chosen: it's what you're looking in)
+      const searched = !!f.q.trim(), narrowed = ["genre", "decade", "trust", "spotify", "album", "artist", "label", "country", "from", "to"].some((k) => f[k]);
+      const clear = searched || narrowed ? el("button", { class: "btn small", type: "button", onclick: () => { const qs = q2({ playlist: f.playlist, area: f.area === "library" ? "" : f.area }); location.hash = `#/songs${qs ? `?${qs}` : ""}`; } },
+        icon("x", 14), searched && narrowed ? "Clear the search and filters" : searched ? "Clear the search" : "Clear the filters") : null;
+      return results.replaceChildren(emptyNote(own && !own.ids.length ? "Nothing in this playlist yet. Find a song and press + to add it." : Packs.words().empty.songs, clear));
+    }
     S.songView === "grid" ? renderTiles(results, list) : renderTable(results, list, update, own ? takeOut : null, canMove(list) ? moveRow : null);
   }
   const chipOff = (text, off) => el("button", { class: "chip", type: "button", title: "Remove this filter", onclick: off }, text, " ", el("em", {}, "×"));
@@ -619,9 +638,9 @@ function renderTable(box, list, update, takeOut, moved) {
   const body = el("tbody");
   const holder = el("div"), sure = extra("curator"); // how sure each song is only means something with the Curator on
   box.replaceChildren(el("table", { class: "table" },
-    el("colgroup", {}, ["c-cover", "", "c-album", "c-year", "c-genre", "c-len", "c-kbps", "c-plays", ...(sure ? ["c-trust"] : [])].map((c) => el("col", { class: c }))),
+    el("colgroup", {}, ["c-cover", "", "c-album", "c-genre", "c-year", "c-len", "c-kbps", "c-plays", ...(sure ? ["c-trust"] : [])].map((c) => el("col", { class: c }))), // the words on the left, the numbers together on the right
     el("thead", {}, el("tr", {}, el("th", { class: "c-cover" }), el("th", {}, el("button", { type: "button", class: S.sort.key === "artist" ? "on" : "", onclick: () => { S.sort = { key: "artist", dir: S.sort.key === "artist" ? -S.sort.dir : 1 }; update(); } }, `Artist${S.sort.key === "artist" ? (S.sort.dir > 0 ? " ↑" : " ↓") : ""}`), " · ", el("button", { type: "button", class: S.sort.key === "title" ? "on" : "", onclick: () => { S.sort = { key: "title", dir: S.sort.key === "title" ? -S.sort.dir : 1 }; update(); } }, `Title${S.sort.key === "title" ? (S.sort.dir > 0 ? " ↑" : " ↓") : ""}`)),
-      head("Album", "album", "c-album"), head("Year", "year", "c-year"), head("Genre", "genre", "c-genre"), head("Length", "secs", "c-len num"), head("kbps", "kbps", "c-kbps num"), head("Plays", "plays", "c-plays num"), sure ? head("How sure", "trust", "c-trust") : null)),
+      head("Album", "album", "c-album"), head("Genre", "genre", "c-genre"), head("Year", "year", "c-year num"), head("Length", "secs", "c-len num"), head("kbps", "kbps", "c-kbps num"), head("Plays", "plays", "c-plays num"), sure ? head("How sure", "trust", "c-trust") : null)),
     body), holder);
   if (moved) sortable(body, "tr", moved);
   lazy(body, list, (s) => el("tr", { class: `has-play${moved ? " can-move" : ""}${isFavourite(s) ? " fav" : ""}`, draggable: moved ? "true" : null, dataset: { song: s.id }, onclick: () => openDrawer(s.id) },
@@ -631,7 +650,7 @@ function renderTable(box, list, update, takeOut, moved) {
       el("button", { class: "row-add row-list", type: "button", title: "Add to a playlist", "aria-label": `Add ${songName(s)} to a playlist`, onclick: (e) => { e.stopPropagation(); addToList([s.id], songName(s) || s.file); } }, icon("plus", 15)),
       el("button", { class: "row-add", type: "button", title: "Add to queue", "aria-label": `Add ${songName(s)} to the queue`, onclick: (e) => { e.stopPropagation(); enqueue([s.id]); } }, icon("listadd", 15)),
       el("button", { class: `row-add row-heart${isFavourite(s) ? " on" : ""}`, type: "button", title: heartTitle(isFavourite(s)), "aria-label": `Favourite ${songName(s)}`, "aria-pressed": String(isFavourite(s)), dataset: { heart: s.id }, onclick: heartClick(s) }, icon("heart", 15))),
-    el("td", { class: "c-album", title: s.album }, s.album), el("td", { class: "c-year" }, s.year), el("td", { class: "c-genre", title: s.genre }, s.genre),
+    el("td", { class: "c-album", title: s.album }, s.album), el("td", { class: "c-genre", title: s.genre }, s.genre), el("td", { class: "c-year num" }, s.year || "–"),
     el("td", { class: "c-len num" }, clock(s.secs)), el("td", { class: "c-kbps num" }, s.kbps || "–"), el("td", { class: "c-plays num", dataset: { plays: s.id } }, s.plays ? fmt(s.plays) : "–"), sure ? el("td", { class: "c-trust" }, trustTag(s)) : null), holder);
 }
 function renderTiles(box, list) {
@@ -743,6 +762,7 @@ function exportControls(nameOf) { // works on whatever the Songs page is listing
     heading.textContent = `Export ${plural(n, "song")}`;
     copy.textContent = `Copy ${plural(n, "song")}`;
     copy.disabled = !n || !field || !field.ok;
+    button.disabled = !n && panel.hidden && !(S.meta.export || {}).running; // nothing listed, nothing to export (an open panel can still be closed)
   }
   async function buildField() {
     if (field || building) return;
@@ -1077,7 +1097,7 @@ function pageShelf(params, o) {
     const words = fold(f.q).split(/\s+/).filter(Boolean);
     const list = all.filter((x) => (!f.many || x.songs.length > 1) && words.every((w) => x.hay.includes(w))).sort(sorters[f.sort] || sorters.most);
     countLine.textContent = o.count(list.length);
-    if (!list.length) return results.replaceChildren(el("p", { class: "empty" }, all.length ? Packs.words().empty.shelves : o.none));
+    if (!list.length) return results.replaceChildren(all.length ? emptyNote(Packs.words().empty.shelves, f.q.trim() ? el("button", { class: "btn small", type: "button", onclick: () => { search.value = ""; f.q = ""; update(); search.focus(); } }, icon("x", 14), "Clear the search") : null) : emptyNote(o.none));
     results.replaceChildren();
     for (const [title, has, none, note] of o.groups || [["", () => true]]) {
       const items = list.filter(has);
@@ -1085,7 +1105,7 @@ function pageShelf(params, o) {
       if (title) results.append(el("h2", { class: "section" }, title));
       if (!items.length) { results.append(el("p", { class: "note" }, none)); continue; }
       if (note) results.append(el("p", { class: "note section-note" }, note));
-      const glass = o.page === "albums", grid = el("div", { class: `grid${glass ? " on-shelf" : ""}` }), holder = el("div");
+      const glass = o.page === "albums", grid = el("div", { class: `grid${glass ? " on-shelf" : ""}${o.page === "artists" ? " artist-shelf" : ""}` }), holder = el("div"); // (artists are round, so they don't look like records)
       results.append(grid, holder);
       lazy(grid, items, (x) => shelfTile(x, o.mosaic, glass), holder);
     }
@@ -1183,6 +1203,8 @@ function playlistForm(names, chosen, already, label, save, cancel) {
     el("button", { class: "btn primary small", type: "button", onclick: (e) => (chosen.size ? save(e.currentTarget) : search.focus()) }, label),
     el("button", { class: "linkish", type: "button", onclick: cancel }, "Cancel"))) };
 }
+const SOUNDTRACK = /\b(o\.?s\.?t|soundtracks?|original (sound|score|music)|video ?games?|game music|vgm|bgm|main (menu|theme)|title (screen|theme)|end(ing)? (credits|theme)|theme from|boss (battle|theme)|stage \d+|level \d+|ps[1-5x]|playstation|n64|nintendo|snes|sega|mega ?drive|dreamcast|amiga|c64|game ?boy|gba|xbox|arcade|from the (game|film|movie|motion picture|series|show)|motion picture|film score)\b/i;
+const looksLikeSoundtrack = (s) => SOUNDTRACK.test([s.file, s.title, s.album, s.folder, s.where].filter(Boolean).join(" ")); // a name that says game or film music: To check then asks about it with a button of its own
 const gameLine = (c) => (c.game && c.game.wiki ? el("div", { class: "item-also" }, c.game.kind === "film" ? "The film's page: " : "The game's page: ", el("a", { href: c.game.wiki, target: "_blank", rel: "noreferrer noopener" }, `${c.game.name} on Wikipedia`)) : null); // for checking a game song's card
 const recordLine = (c) => (c.record ? el("div", { class: "item-also" }, "Closest record: ", el("a", { href: c.record.discogs, target: "_blank", rel: "noreferrer noopener" }, c.record.title || "on Discogs"), c.record.labels ? ` (${c.record.labels})` : "") : null);
 function audioLine(c) { // what comparing the audio found. Evidence for you to weigh: nothing goes in because of it
@@ -1208,12 +1230,12 @@ function controls(song, check, after) {
   const once = (fn) => async () => { if (busy) return; busy = true; try { await fn(); } finally { busy = false; } };
   const act = (action, extra) => once(async () => { if (await decide(song, check.kind, action, extra)) after(true); });
   const back = () => { if (cards.has(key)) cards.get(key)(false); if (drawerSong === song.id) paintPanel(); }; // the buttons again, wherever this question is showing
-  const chip = (label, fn, note) => el("button", { class: "chip", type: "button", onclick: fn }, label, note ? el("em", {}, note) : null);
-  const ask = (placeholder, action, field, list, optional) => () => {
+  const chip = (label, fn, note, cls) => el("button", { class: `chip${cls ? ` ${cls}` : ""}`, type: "button", onclick: fn }, label, note ? el("em", {}, note) : null);
+  const ask = (placeholder, action, field, list, optional, more) => () => { // more: another way to answer, offered beside Cancel
     const input = el("input", { type: "text", placeholder, "aria-label": placeholder, list: list || null });
     const save = async () => { const v = input.value.trim(); if (!v && !optional) return input.focus(); await act(action, { [field]: v })(); };
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); else if (e.key === "Escape") { e.stopPropagation(); back(); } });
-    row.replaceChildren(el("div", { class: "inline-form" }, input, el("button", { class: "btn small", type: "button", onclick: save }, "Save"), el("button", { class: "linkish", type: "button", onclick: back }, "Cancel")));
+    row.replaceChildren(el("div", { class: "inline-form" }, input, el("button", { class: "btn small", type: "button", onclick: save }, "Save"), el("button", { class: "linkish", type: "button", onclick: back }, "Cancel"), more ? more() : null));
     input.focus();
   };
   switch (check.kind) {
@@ -1234,8 +1256,9 @@ function controls(song, check, after) {
           row.append(c);
         });
       }
-      row.append(chip("I know what this is…", ask("Artist - Title", "identify", "note")),
-        chip(check.game ? "Another game or film…" : "It's game music…", ask("Which game, film or show?", "game", "note")), chip("Not worth keeping", act("drop")), chip("Leave it for now", act("keep")));
+      const game = ask("Which game, film or show?", "game", "note"), hinted = !!check.game || looksLikeSoundtrack(song); // its own button on a game card, or where the name says soundtrack; otherwise it waits inside "I know what this is…"
+      row.append(...[chip("I know what this is…", ask("Artist - Title", "identify", "note", null, false, hinted ? null : () => el("button", { class: "linkish", type: "button", onclick: game }, "It's from a game or film…"))),
+        hinted ? chip(check.game ? "Another game or film…" : "It's game music…", game) : null, chip("Not worth keeping", act("drop")), chip("Leave it for now", act("keep"), null, "quiet")].filter(Boolean));
       break;
     }
     case "quality":
@@ -1525,9 +1548,10 @@ function addToList(ids, what) { // one song or a whole list, into a playlist you
         if (r.error) { said.textContent = r.error; return; }
         box.close();
         landed(r, p);
-      } }, el("span", {}, p.name), !inside.length ? null : el("em", {}, !missing ? "already in" : `${fmt(inside.length)} already in`));
+      } }, el("span", {}, p.name), !inside.length ? null : el("em", {}, !missing ? "already in" : `${fmt(inside.length)} already in`),
+        missing ? el("span", { class: "modal-add" }, icon("plus", 13), inside.length ? `Add ${fmt(missing)}` : "Add") : null); // what pressing the row does, said on it
       if (!inside.length) return add;
-      return el("div", { class: "modal-pair" }, add, el("button", { class: "btn small", type: "button", title: `Take ${ids.length === 1 ? "it" : plural(inside.length, "song")} out of ${p.name}`, onclick: async () => { // what's in it already can come out again from here
+      return el("div", { class: "modal-pair" }, add, el("button", { class: "btn small quiet", type: "button", title: `Take ${ids.length === 1 ? "it" : plural(inside.length, "song")} out of ${p.name}`, onclick: async () => { // what's in it already can come out again from here
         const r = await post("/api/playlists/remove", { list: p.id, ids: inside });
         if (r.error) { said.textContent = r.error; return; }
         box.close();
@@ -1591,7 +1615,8 @@ function addToSpotify(s) { // Spotify doesn't let apps add or remove local files
     return [el("p", { class: "note" }, "Spotify doesn't let apps add or remove local files, so this goes on your Spotify to-do, for you to drag the song in or take it out yourself."), find, list];
   });
 }
-const spotifyButton = (s) => (s.area === "library" && ((S.meta.spotify || {}).playlists || []).length ? el("button", { class: "btn small", type: "button", title: "Put it on your to-do, to drag into a Spotify playlist or take out of one", onclick: () => addToSpotify(s) }, icon("listadd", 14), "Add to Spotify") : null);
+const canSpotify = (s) => s.area === "library" && ((S.meta.spotify || {}).playlists || []).length > 0;
+const spotifyButton = (s) => (canSpotify(s) ? el("button", { class: "btn small", type: "button", title: "Put it on your to-do, to drag into a Spotify playlist or take out of one", onclick: () => addToSpotify(s) }, icon("listadd", 14), "Add to Spotify") : null);
 const newListButton = () => el("button", { class: "btn primary small", type: "button", onclick: () => nameBox("New playlist", "Make it", "", async (name) => {
   const r = await post("/api/playlists/new", { name });
   if (r.error) return r.error;
@@ -1663,7 +1688,7 @@ function pageAdd(params) {
   };
   paintOut();
   const shown = (iso) => (iso.slice(0, 10) === new Date().toLocaleDateString("sv") ? iso.slice(11, 16) : iso.slice(0, 16).replace("T", " "));
-  const said = el("span", { class: "sub" }, sp.wait_until ? `Spotify asked to wait until ${shown(sp.wait_until)}` : sp.checked ? `Last checked ${shown(sp.checked)}` : "");
+  const said = el("span", { class: "sub", title: !sp.wait_until && sp.checked ? exactTime(sp.checked) : null }, sp.wait_until ? `Spotify asked to wait until ${shown(sp.wait_until)}` : sp.checked ? `Last checked ${ago(sp.checked)}` : "");
   const checking = el("span", {}, "Check Spotify");
   const checker = sp.ready ? el("button", { class: "btn small", type: "button", disabled: !!sp.wait_until, onclick: async () => {
     checker.disabled = true;
@@ -1951,7 +1976,8 @@ function folderField(o) {
       if (o.kind === "library") o.again();
     }
   } }, "Choose folder…") : null;
-  const remove = o.remove ? el("button", { class: "icon-btn", type: "button", title: "Remove this folder", "aria-label": "Remove this folder", onclick: () => o.remove(field) }, icon("x", 16)) : null;
+  const remove = o.remove ? el("button", { class: "icon-btn", type: "button", title: "Remove this folder", "aria-label": "Remove this folder", onclick: () => o.remove(field) }, icon("x", 16))
+    : o.slot ? el("span", { class: "field-slot", "aria-hidden": "true" }) : null; // (slot: room where the downloads folders have their remove button, so all the Choose folder buttons line up)
   field.node = el("div", { class: "field-line" }, el("div", { class: "field-row" }, input, pick, remove), status);
   return field;
 }
@@ -1974,7 +2000,7 @@ function folderForm(st, opts) {
     saveBtn.disabled = !(library.ok && others().every((f) => f.ok) && changed);
   };
   const again = () => { clearTimeout(recheck); recheck = setTimeout(() => others().forEach((f) => f.check()), 260); };
-  const shared = { picker: st.picker, library: () => library.value(), changed: paint, again };
+  const shared = { picker: st.picker, library: () => library.value(), changed: paint, again, slot: (opts.downloads || "shown") !== "hidden" };
   library = folderField({ ...shared, kind: "library", label: "Your library folder", value: st.library, library: null });
   const addInbox = (value) => {
     const f = folderField({ ...shared, kind: "inbox", label: "Downloaded songs folder", value, remove: (gone) => {
@@ -2169,6 +2195,21 @@ async function pageSettings() {
     el("dl", { class: "facts-list about" },
       st.app_folder ? [el("dt", {}, "App files"), el("dd", {}, st.app_folder)] : null,
       el("dt", {}, "Settings file"), el("dd", {}, st.config_file))));
+  trimNotes(view);
+}
+function trimNotes(root) { // a long explanation shows its first two lines, and More shows the rest
+  root.querySelectorAll(".note").forEach((n) => {
+    if (n.dataset.trimmed || n.textContent.length < 190 || n.closest("label") || n.querySelector("a, button, input, select, textarea")) return;
+    n.dataset.trimmed = "1";
+    n.classList.add("clamped");
+    if (n.scrollHeight <= n.clientHeight + 2) return n.classList.remove("clamped"); // two lines hold it all
+    const more = el("button", { class: "linkish more-link", type: "button", "aria-expanded": "false", onclick: () => {
+      const shut = n.classList.toggle("clamped");
+      more.textContent = shut ? "More" : "Less";
+      more.setAttribute("aria-expanded", String(!shut));
+    } }, "More");
+    n.after(more);
+  });
 }
 
 /* ---------- song drawer ---------- */
@@ -2186,8 +2227,8 @@ function shopLink(s) { // the record's own listings when Discogs knows it, other
 }
 const drawer = $("#drawer");
 const roomy = matchMedia("(min-width: 1000px)"); // the same width as in style.css: below it the panel slides over the page, so it only opens when asked
-let drawerFrom = null, drawerSong = null, overlayOpen = false, paintedSong = null;
-const panelShown = () => !S.setup && (roomy.matches ? store("curator-panel") !== "hidden" : overlayOpen);
+let drawerFrom = null, drawerSong = null, overlayOpen = false, paintedSong = null, emptyAsked = false;
+const panelShown = () => !S.setup && (roomy.matches ? store("curator-panel") !== "hidden" && (!!drawerSong || emptyAsked) : overlayOpen); // with nothing on the deck yet it stays out of the way, unless you open it yourself
 function keepInPlace(id, change) { // the page changes width as the panel opens or closes: the song you're on stays where it was
   const row = id && document.querySelector(`[data-song="${id}"]`), top = row && row.getBoundingClientRect().top;
   change();
@@ -2204,7 +2245,7 @@ function showPanel() {
   toggle.title = on ? "Hide the song panel" : "Show the song panel";
 }
 function setPanel(on) {
-  if (roomy.matches) store("curator-panel", on ? "shown" : "hidden"); else overlayOpen = on;
+  if (roomy.matches) { store("curator-panel", on ? "shown" : "hidden"); emptyAsked = on && !drawerSong; } else overlayOpen = on;
   showPanel();
 }
 function closeDrawer() {
@@ -2223,6 +2264,7 @@ function openDrawer(id) { // show this song in the panel, opening the panel if i
 function followPlaying() { // whatever starts playing takes over the panel, even a hidden one, so it's right when it's opened
   drawerSong = current().id;
   paintPanel();
+  showPanel(); // (the first song brings the panel out, unless you've hidden it)
 }
 function recordSongs(s) { // the songs from this song's record that are in the library
   if (!s.album) return [];
@@ -2274,7 +2316,7 @@ function songFacts(s) { // what's known about a song: in its panel, and on Now P
     ["Label", s.label], ["Country", s.country], ["Length", clock(s.secs)],
     ["Quality", [(/\.(flac|m4a|aac|ogg|opus|wav)$/i.exec(s.file) || [])[1]?.toUpperCase(), s.kbps ? `${s.kbps} kbps` : ""].filter(Boolean).join(" · ")], ["Size", `${(s.bytes / 1e6).toFixed(1)} MB`],
     ["Where", s.area === "library" ? [S.meta.library, s.folder].filter(Boolean).join(" / ") : s.area === "review" ? ["Review", s.folder].filter(Boolean).join(" / ") : s.where],
-    ["File", s.file], ["Added", s.added ? s.added.replace("T", " ").slice(0, 16) : ""], ["Played", playedWords(s)], ["Local playlists", (S.meta.own_playlists || []).length ? (S.inOwn.get(s.id) || []).join(", ") || "None" : ""], ["Spotify playlists", (S.meta.my_playlists || []).length ? (S.inSpotify.get(s.id) || []).join(", ") || "None" : ""], ["Loudness", typeof s.lufs === "number" ? `${s.lufs.toFixed(1)} LUFS` : ""]];
+    ["File", s.file], ["Added", s.added ? el("span", { title: exactTime(s.added) }, ago(s.added)) : ""], ["Played", playedWords(s)], ["Local playlists", (S.meta.own_playlists || []).length ? (S.inOwn.get(s.id) || []).join(", ") || "None" : ""], ["Spotify playlists", (S.meta.my_playlists || []).length ? (S.inSpotify.get(s.id) || []).join(", ") || "None" : ""], ["Loudness", typeof s.lufs === "number" ? `${s.lufs.toFixed(1)} LUFS` : ""]];
   return el("dl", { class: "facts-list" }, facts.filter(([, v]) => v && v.length !== 0).map(([k, v]) => [el("dt", {}, k), el("dd", k === "Played" ? { dataset: { plays: s.id } } : {}, k === "Album" || k === "Label" ? el("a", { class: "fact-link", href: `#/songs?${q2({ [k.toLowerCase()]: v })}` }, v) : v)]));
 }
 function paintPanel() {
@@ -2348,7 +2390,10 @@ function paintNowQueue() { // on its own, so changing the queue doesn't pull the
   const on = box.querySelector(".track.on");
   if (on && !about) on.parentElement.scrollTop = on.offsetTop - on.parentElement.offsetTop - 8;
 }
+const narrowNow = matchMedia("(max-width: 460px)");
+narrowNow.addEventListener("change", () => { if (onNowPage() && current()) pageNow(); }); // (the buttons are decided as the page is drawn: a window that crosses the line gets them again)
 function pageNow() {
+  closeMenu(); // (a More menu of the song before goes with it)
   const s = current(), close = el("button", { class: "icon-btn now-close", type: "button", title: "Close (Esc)", "aria-label": "Close Now Playing", onclick: closeNow }, icon("chevron", 22));
   if (!s) return view.replaceChildren(el("div", { class: "now-page now-nothing" }, close, emptyDeck()));
   const songs = (o) => `#/songs?${q2(o)}`, dot = () => el("span", { class: "now-dot" }, "·");
@@ -2369,7 +2414,9 @@ function pageNow() {
         el("h1", {}, s.title || s.file),
         el("div", { class: "by" }, artistLinks(s)),
         el("div", { class: "now-about" }, about.flatMap((a, i) => (i ? [dot(), a] : [a]))),
-        el("div", { class: "actions" }, el("button", { class: "btn small", type: "button", onclick: () => { openNext = s.id; closeNow(); } }, "Song details"), favButton(s), listButton([s.id], songName(s) || s.file), spotifyButton(s), radioButton(s), s.link ? el("a", { class: "btn small", href: s.link, target: "_blank", rel: "noreferrer noopener" }, icon("link", 14), sourceName(s.link)) : null)),
+        el("div", { class: "actions" }, favButton(s), listButton([s.id], songName(s) || s.file), radioButton(s, "now-radio"), moreButton([["Song details", "tag", () => { openNext = s.id; closeNow(); }], // the main ones in one row, the rest under More
+          narrowNow.matches ? ["Start radio", "radio", () => startRadio(s)] : null, // (on a phone Start radio goes there too: style.css hides its button)
+          canSpotify(s) ? ["Add to Spotify", "listadd", () => addToSpotify(s)] : null, s.link ? [sourceName(s.link), "link", () => window.open(s.link, "_blank", "noopener,noreferrer")] : null]))),
       el("div", { class: "wave-box wave-big", dataset: { bars: 300 } }, waveShape("wave-rest"), waveShape("wave-done"), place)),
     el("div", { class: "now-queue", id: "now-queue" })));
   paintNowQueue();
@@ -3050,7 +3097,7 @@ function step(d) {
 const heard = { secs: 0, at: null, counted: false };
 let playsWarned = false;
 function listenAgain() { heard.secs = 0; heard.at = null; heard.counted = false; }
-const playedWords = (s) => (s.plays ? `${plural(s.plays, "time")}, last ${s.played.replace("T", " ").slice(0, 16)}` : "Not yet");
+const playedWords = (s) => (s.plays ? `${plural(s.plays, "time")}, last ${ago(s.played)}` : "Not yet");
 let repeats = { id: "", n: 0 }; // the same song this many times running
 function countListening() {
   const t = audio.currentTime, gap = heard.at === null ? 0 : t - heard.at;
@@ -3848,7 +3895,7 @@ function startRadio(s) {
   } else playQueue([s.id, ...picks], 0, label, s.id);
   toast(`Radio started from ${s.title || s.file}.`);
 }
-const radioButton = (s) => el("button", { class: "btn small", type: "button", title: "Keep playing songs like this one", onclick: () => startRadio(s) }, icon("radio", 14), "Start radio");
+const radioButton = (s, cls) => el("button", { class: `btn small${cls ? ` ${cls}` : ""}`, type: "button", title: "Keep playing songs like this one", onclick: () => startRadio(s) }, icon("radio", 14), "Start radio");
 function markPlaying() {
   const id = current() ? current().id : null;
   document.querySelectorAll("[data-song]").forEach((n) => n.classList.toggle("playing", n.dataset.song === id));
@@ -4311,13 +4358,31 @@ function openMenu(select) {
   current.focus();
   current.scrollIntoView({ block: "nearest" });
 }
+function moreButton(items) { // the rest of a row of buttons, as [label, icon, what it does] (or null): one is just a button, two or more go under "More", so the row stays one row
+  const rest = items.filter(Boolean);
+  if (rest.length < 2) return rest.map(([label, ic, run]) => el("button", { class: "btn small", type: "button", onclick: run }, icon(ic, 14), label));
+  const b = el("button", { class: "btn small more", type: "button", title: "More", "aria-label": "More", "aria-haspopup": "menu", onclick: () => actionMenu(b, rest) }, icon("dots", 15));
+  return b;
+}
+function actionMenu(anchor, items) { // a button's own menu, drawn and worked like a dropdown's (above): arrows, Escape, a click elsewhere
+  if (menu && menu.select === anchor) return closeMenu(true);
+  closeMenu();
+  const box = el("div", { class: "menu", role: "menu", "aria-label": anchor.getAttribute("aria-label") || "More" },
+    items.map(([label, ic, run]) => el("button", { class: "menu-item", type: "button", role: "menuitem", onclick: () => { closeMenu(true); run(); } }, ic ? icon(ic, 14) : null, label)));
+  document.body.append(box);
+  const at = anchor.getBoundingClientRect(), upwards = innerHeight - at.bottom - 12 < box.offsetHeight && at.top > innerHeight - at.bottom;
+  box.style.left = `${Math.max(8, Math.min(at.left, innerWidth - box.offsetWidth - 8))}px`;
+  box.style.top = `${upwards ? Math.max(8, at.top - box.offsetHeight - 4) : at.bottom + 4}px`;
+  menu = { box, select: anchor };
+  box.firstChild.focus();
+}
 document.addEventListener("mousedown", (e) => {
   const select = e.target.closest?.("select");
   if (select && mousePointer.matches) {
     e.preventDefault(); // no browser list
     select.focus();
     if (menu && menu.select === select) closeMenu(); else openMenu(select);
-  } else if (menu && !menu.box.contains(e.target)) closeMenu();
+  } else if (menu && !menu.box.contains(e.target) && !menu.select.contains(e.target)) closeMenu(); // (a press on the button that opened it is the button's: it closes it)
 });
 document.addEventListener("keydown", (e) => {
   if (menu) {
@@ -4382,6 +4447,7 @@ if ("mediaSession" in navigator) {
 }
 
 /* ---------- frame ---------- */
+const PAGES = ["home", "songs", "artists", "albums", "labels", "check", "add", "progress", "settings", "now"];
 const NAV = [["home", "Overview", "home", "#/"], ["songs", "Songs", "music", "#/songs"], ["artists", "Artists", "user", "#/artists"], ["albums", "Albums", "disc", "#/albums"], ["labels", "Labels", "tag", "#/labels"], ["check", "To check", "ears", "#/check"], ["add", "Playlists", "listadd", "#/add"], ["progress", "Progress", "bars", "#/progress"]];
 $("#rail-links").replaceChildren(...NAV.map(([k, label, ic, href]) => el("a", { class: "nav", href, dataset: { page: k } }, icon(ic, 18), label, k === "check" || k === "add" ? el("span", { class: "count", id: `${k}-count` }) : null)));
 $("#vol-icon").append(icon("vol", 16));
@@ -4442,7 +4508,9 @@ function route(back) {
   if (!(history.state && history.state.at)) history.replaceState({ ...(history.state || {}), at: Math.random().toString(36).slice(2) }, ""); // this page's place in the history, for coming back to it
   entry = history.state.at;
   const [path, qs] = location.hash.replace(/^#\/?/, "").split("?");
-  const params = new URLSearchParams(qs || ""), page = path || "home";
+  const asked = { playlists: "add", overview: "home" }[path] || path || "home", page = PAGES.includes(asked) ? asked : "home"; // (#/playlists is the Playlists page too)
+  if (page !== asked) history.replaceState(history.state, "", "#/"); // an address the app doesn't know is Overview, and the menu says so
+  const params = new URLSearchParams(page === asked ? qs || "" : "");
   $("#settings-link").classList.toggle("active", page === "settings");
   document.body.classList.toggle("now-view", page === "now");
   $("#now-toggle").classList.toggle("active", page === "now");

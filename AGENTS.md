@@ -234,7 +234,7 @@ Every style Discogs lists for a record is in `styles.json` next to the log, per 
   itself, only by the person's pick or by your verified write. Treat it as a song Curate left.
 - `keep`: nothing to do. The entry stays; it marks the question as answered.
 - `identify`: the person's note says what the song is. Research it like any other song; write it only once it's verified. `pressling curate` also acts on a note written as `Artist - Title`.
-- `game` (the page's It's game music…): the person says the song is music from the game, film or show the note names. `pressling curate` looks it up as such and leaves a card (see **Game and film songs**).
+- `game` (the page's It's game music…, or It's from a game or film… under I know what this is…): the person says the song is music from the game, film or show the note names. `pressling curate` looks it up as such and leaves a card (see **Game and film songs**).
 - `stream` (kind `spotify`): the person listened and added Spotify's version to playlists, from the page. Nothing to do; a `drop` noted "On Spotify" says their file isn't needed, and it only moves with `apply --set-aside`, on their OK.
 - `pick`: the person chose a version from the ones in `curated.json` (the note is its id), or how a game song goes in (an id starting `game|`). `pressling curate` writes it; run that, or write the same version yourself.
 - `add`: the person wants this song in the playlists the note names, one per line (from `pressling suggest`). `apply` lists these. Spotify doesn't let apps
