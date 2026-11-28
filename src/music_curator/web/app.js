@@ -326,6 +326,7 @@ function lazy(container, items, one, holder) {
     if (i >= items.length) { io.disconnect(); sentinel.remove(); }
     markPlaying();
   };
+  S.more = () => i < items.length && (add(), true); // the next rows now, for coming back to a spot further down (scrollBackTo)
   const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) add(); }, { root: view, rootMargin: "700px" });
   S.observers.push(io);
   (holder || container).append(sentinel);
@@ -335,6 +336,7 @@ function lazy(container, items, one, holder) {
 function clearPage() {
   S.observers.forEach((o) => o.disconnect());
   S.observers = [];
+  S.more = null;
   quickKeys = quickFollow = null;
   hideTip();
 }
@@ -501,7 +503,7 @@ function pageSongs(params) {
   const exporter = exportControls(() => [listName(f.playlist), f.album, f.label, f.artist, f.genre, f.q.trim()].find(Boolean) || S.meta.library || "Library");
   const adder = el("button", { class: "btn small", type: "button", onclick: () => addToList(S.list, plural(S.list.length, "song")) }, icon("plus", 14), "Add to playlist");
 
-  const sync = () => { const qs = q2({ ...f, area: f.area === "library" ? "" : f.area }); history.replaceState(null, "", `#/songs${qs ? `?${qs}` : ""}`); };
+  const sync = () => { const qs = q2({ ...f, area: f.area === "library" ? "" : f.area }); history.replaceState(history.state, "", `#/songs${qs ? `?${qs}` : ""}`); };
   const canMove = (list) => { // only with the whole playlist showing, in its own order, so "above that song" means one thing
     const own = ownList(f.playlist);
     return !!own && S.songView !== "grid" && S.sort.key === "playlist" && list.length === own.ids.length;
@@ -1070,7 +1072,7 @@ function pageShelf(params, o) {
   const sorters = { most: (a, b) => b.songs.length - a.songs.length || names(a, b), name: names, year: (a, b) => b.year - a.year || names(a, b) };
   function update() {
     const qs = q2({ q: f.q, sort: f.sort === "most" ? "" : f.sort, many: f.many ? "1" : "" });
-    history.replaceState(null, "", `#/${o.page}${qs ? `?${qs}` : ""}`);
+    history.replaceState(history.state, "", `#/${o.page}${qs ? `?${qs}` : ""}`);
     S.observers.forEach((x) => x.disconnect()); S.observers = [];
     const words = fold(f.q).split(/\s+/).filter(Boolean);
     const list = all.filter((x) => (!f.many || x.songs.length > 1) && words.every((w) => x.hay.includes(w))).sort(sorters[f.sort] || sorters.most);
@@ -4394,9 +4396,27 @@ function moveNav() { // the highlight glides to the page you're on
   if (on) [["x", on.offsetLeft], ["y", on.offsetTop], ["w", on.offsetWidth], ["h", on.offsetHeight]].forEach(([k, v]) => box.style.setProperty(`--nav-${k}`, `${v}px`));
 }
 window.addEventListener("resize", moveNav);
-function route() {
+const scrolls = new Map(); // where each page in this tab's history was scrolled to: Back and Forward return there, a new page starts at the top
+let entry = "";
+function scrollBackTo(target) { // a long list brings its rows in as the page reaches them, so this goes on until it's there, or until you scroll yourself
+  let stop = false;
+  const quit = () => { stop = true; }, kinds = ["wheel", "touchstart", "pointerdown", "keydown"], until = performance.now() + 2000;
+  kinds.forEach((k) => window.addEventListener(k, quit, { once: true, passive: true }));
+  const go = () => {
+    if (!stop) {
+      view.scrollTop = target;
+      while (view.scrollTop + 1 < target && S.more && S.more()) view.scrollTop = target; // the rows that far down are drawn now
+    }
+    if (!stop && Math.abs(view.scrollTop - target) > 1 && performance.now() < until) requestAnimationFrame(go);
+    else kinds.forEach((k) => window.removeEventListener(k, quit));
+  };
+  go();
+}
+function route(back) {
   clearPage();
   if (S.setup) return pageSetup();
+  if (!(history.state && history.state.at)) history.replaceState({ ...(history.state || {}), at: Math.random().toString(36).slice(2) }, ""); // this page's place in the history, for coming back to it
+  entry = history.state.at;
   const [path, qs] = location.hash.replace(/^#\/?/, "").split("?");
   const params = new URLSearchParams(qs || ""), page = path || "home";
   $("#settings-link").classList.toggle("active", page === "settings");
@@ -4411,13 +4431,14 @@ function route() {
   (pages[page] || pageHome)(params);
   syncFx();
   view.scrollTop = 0;
+  if (back === true && scrolls.get(entry)) scrollBackTo(scrolls.get(entry)); // Back or Forward: where you were on it
   markPlaying();
   const open = params.get("open") || openNext;
   openNext = "";
   if (open) openDrawer(open); else if (roomy.matches) showPanel(); else closeDrawer();
   if (wantFull && onNowPage()) { wantFull = false; fullFx(true); }
 }
-window.addEventListener("hashchange", route);
+window.addEventListener("hashchange", () => { if (entry) scrolls.set(entry, view.scrollTop); route(true); }); // (the page you leave is still showing here)
 window.addEventListener("keydown", (e) => {
   if ($("dialog[open]")) return; // the box over the page has the keyboard
   if (e.key === "Escape" && document.body.classList.contains("deck-more")) { setMore(false); return e.preventDefault(); } // (only the sheet, not the page under it as well)
