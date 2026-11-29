@@ -25,7 +25,18 @@ jobs:
         run: brew install ffmpeg
       - name: Install ffmpeg (Windows)
         if: runner.os == 'Windows'
-        run: choco install ffmpeg -y --no-progress
+        run: |
+          choco install ffmpeg -y --no-progress
+          if (-not (Get-Command ffprobe -ErrorAction SilentlyContinue)) {
+            # When Chocolatey's feed is down (a 504, then 503s, on 2026-11-29) it installs nothing and doesn't fail, and then every
+            # test that makes a sound file fails instead: take gyan.dev's build
+            Invoke-WebRequest https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip -OutFile "$env:RUNNER_TEMP\ffmpeg.zip"
+            Expand-Archive "$env:RUNNER_TEMP\ffmpeg.zip" -DestinationPath "$env:RUNNER_TEMP\ffmpeg"
+            $bin = (Get-ChildItem "$env:RUNNER_TEMP\ffmpeg" -Recurse -Filter ffprobe.exe | Select-Object -First 1).DirectoryName
+            $bin >> $env:GITHUB_PATH
+            $env:PATH = "$bin;$env:PATH"
+          }
+          ffprobe -version | Select-Object -First 1  # no ffmpeg at all: this step fails here, once, rather than hundreds of tests later
       - name: Run the tests
         run: python -X utf8 -W ignore -m unittest discover -s tests
         env:
