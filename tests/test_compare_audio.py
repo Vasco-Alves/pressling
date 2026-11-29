@@ -641,5 +641,88 @@ class TheSetting(Base):
         self.assertEqual(self.saved(), "this is = not [valid")
 
 
+def chunks(*found):
+    """fpdrift's rows: where each 20-second piece of the copy (t_a) is found in the reference (t_b), and how closely (ber)."""
+    return [dict(t_a=a, t_b=b, ber=ber) for a, b, ber in found]
+
+
+# Samarkande's Daydream, an edit about a minute shorter, sped up 9% with its pitch kept, once the tempo is undone. The track repeats itself, so a
+# piece is often found in an earlier repeat: the pieces of the copy are in the reference, but not in one line.
+DAYDREAM = chunks((0, 403.1, 0.263), (20, 18.4, 0.164), (40, 38.4, 0.173), (60, 58.2, 0.167), (80, 78.1, 0.291), (100, 214.3, 0.269), (120, 211.9, 0.286),
+                  (140, 216.3, 0.298), (159, 157.6, 0.264), (179, 177.4, 0.235), (199, 36.8, 0.143), (219, 56.7, 0.155), (239, 76.5, 0.29), (259, 216.8, 0.303),
+                  (279, 116.2, 0.301), (299, 136.1, 0.29), (319, 156.0, 0.258), (339, 175.9, 0.216))
+# Acid Ted 2000 against Respec', the other side of its record: they share a loop, so most pieces are found, and closely, but all at much the same place.
+SHARED_LOOP = chunks((0, 49.5, 0.164), (20, 49.8, 0.196), (40, 47.8, 0.197), (60, 50.3, 0.172), (80, 50.3, 0.224), (100, 50.8, 0.158), (120, 105.6, 0.176),
+                     (140, 111.7, 0.203), (159, 103.9, 0.288), (179, 6.7, 0.393), (199, 93.0, 0.349), (219, 89.8, 0.337), (239, 79.7, 0.236), (259, 73.2, 0.236),
+                     (279, 71.2, 0.247), (299, 225.2, 0.337), (319, 61.8, 0.238), (339, 51.4, 0.179))
+# The Daydream copy before anything is undone: each piece is found 9% further on than the one before it.
+FASTER = chunks((0, 0.0, 0.25), (20, 21.8, 0.25), (40, 43.6, 0.25), (60, 65.4, 0.25))
+
+
+class AnEditInPieces(unittest.TestCase):
+    def test_a_copy_whose_pieces_are_in_the_reference_in_another_order_is_the_same_recording(self):
+        self.assertEqual(samerec._aligned(DAYDREAM, 0.102), (True, "16/18 (edited, in pieces)"))
+
+    def test_a_track_that_only_shares_a_loop_with_it_is_not(self):
+        self.assertFalse(samerec._aligned(SHARED_LOOP, 0.039)[0])
+
+    def test_pieces_of_forty_seconds_are_not_enough_alone(self):
+        pairs = chunks((0, 100, 0.15), (20, 120, 0.15), (40, 340, 0.15), (60, 360, 0.15), (80, 180, 0.15), (100, 200, 0.15), (120, 420, 0.15), (140, 440, 0.15),
+                       (160, 10, 0.15), (180, 30, 0.15))
+        self.assertEqual([len(run) for run in samerec._runs(pairs)], [2] * 5)
+        self.assertFalse(samerec._aligned(pairs, None)[0])
+
+    def test_nor_a_long_piece_that_is_only_roughly_alike(self):
+        loose = chunks(*((r["t_a"], r["t_b"], max(r["ber"], 0.25)) for r in DAYDREAM))
+        self.assertFalse(samerec._aligned(loose, 0.102)[0])
+
+    def test_a_piece_counts_only_beside_the_one_before_it(self):
+        gap = chunks((0, 10, 0.15), (20, 30, 0.35), (40, 50, 0.15))  # the middle piece isn't found, so the two either side of it aren't one stretch
+        self.assertEqual(samerec._runs(gap), [])
+
+
+class SpedUpWithItsPitchKept(unittest.TestCase):
+    """Some uploads are sped up with the pitch kept. Undoing that like a turntable changes the pitch, so then only the tempo is undone."""
+
+    def compare(self, adjusted):
+        """same_recording on stand-ins: the copy as it is lines up 9% fast, and `adjusted` says what each way of undoing that finds."""
+        tried = []
+
+        def undo(copy, factor, how, out):
+            tried.append((how, round(factor, 3)))
+            return how
+
+        with tempfile.TemporaryDirectory(prefix="same_") as tmp, mock.patch.object(samerec.fp, "fingerprint", side_effect=lambda path: path), \
+                mock.patch.object(samerec.fp, "compare", return_value=(0.34, 0, 999)), mock.patch.object(samerec, "_undo_speed", side_effect=undo), \
+                mock.patch.object(samerec.fpdrift, "analyse", side_effect=lambda fingerprint, reference: adjusted.get(fingerprint, (FASTER, 1.09))):
+            same, info = samerec.same_recording("copy.mp3", "reference.webm", tmp)
+        return same, info, tried
+
+    def test_a_copy_sped_up_with_its_pitch_kept_is_the_same_recording(self):
+        same, info, tried = self.compare({"turntable": (SHARED_LOOP, None), "tempo": (DAYDREAM, 0.102)})
+        self.assertTrue(same)
+        self.assertEqual(info["how"], "same recording; your copy plays 9.0% fast with its pitch kept")
+        self.assertEqual(tried, [("turntable", 1.09), ("tempo", 1.09)])
+
+    def test_a_turntable_copy_is_still_found_first(self):
+        same, info, tried = self.compare({"turntable": (DAYDREAM, 1.0), "tempo": (SHARED_LOOP, None)})
+        self.assertTrue(same)
+        self.assertEqual(info["how"], "same recording; your copy plays 9.0% fast")
+        self.assertEqual(tried, [("turntable", 1.09)], "the tempo alone isn't tried when the turntable way works")
+
+    def test_when_neither_way_lines_it_up_it_is_another_recording(self):
+        same, info, tried = self.compare({"turntable": (SHARED_LOOP, None), "tempo": (SHARED_LOOP, 0.039)})
+        self.assertFalse(same)
+        self.assertEqual(info["how"], "no match")
+        self.assertEqual([how for how, _ in tried], ["turntable", "tempo"])
+
+    def test_each_way_is_the_change_it_says(self):
+        with mock.patch.object(samerec.subprocess, "run") as run, mock.patch.object(samerec, "_probe", return_value="48000"):
+            samerec._undo_speed("copy.mp3", 1.09, "turntable", "out.wav")
+            samerec._undo_speed("copy.mp3", 1.09, "tempo", "out.wav")
+        filters = [call.args[0][call.args[0].index("-af") + 1] for call in run.call_args_list]
+        self.assertEqual(filters, ["asetrate=44037,aresample=48000", "atempo=0.917431"])  # at the file's own rate (48 kHz here), then the tempo alone
+
+
 if __name__ == "__main__":
     unittest.main()

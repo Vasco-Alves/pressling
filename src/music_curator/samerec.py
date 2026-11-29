@@ -4,8 +4,10 @@ cut / faded early. Uses Chromaprint fingerprints (fpcompare) and chunk alignment
 
 Verdict "same" when either:
   - the whole-file bit error rate is < 0.2, or
-  - >= 70% of 20 s chunks align (BER < 0.3) and the alignment moves in step (robust slope 0.97-1.03),
-    directly or after resampling the copy by the speed difference.
+  - >= 70% of 20 s chunks align (BER < 0.3) and the alignment moves in step (robust slope 0.97-1.03,
+    or an edit: sections cut out, or put in another order),
+    directly or after undoing the speed difference: like a turntable (tempo and pitch together),
+    or the tempo alone (a copy sped up with its pitch kept).
 Usage: pressling same <copy> <reference> [--tmp DIR]
 The reference is a file, or a YouTube link: that's fetched for the comparison and deleted after it.
 """
@@ -14,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -35,6 +38,24 @@ def duration(p):
                                 capture_output=True, text=True).stdout)
 
 
+RUN_SLACK_S = 1.5  # how far a chunk may be found from where the chunk before it says it should be
+
+
+def _runs(rows):
+    """The stretches of the copy found in one piece in the reference: matched chunks in a row whose places in the reference move on as far as
+    the chunks do. Only stretches of two chunks or more count. A different track that shares a loop with the reference matches chunk after
+    chunk at the one place in it, so it has none."""
+    runs = []
+    for before, row in zip([None, *rows], rows):
+        if row["ber"] >= 0.3:
+            continue
+        if runs and runs[-1][-1] is before and abs((row["t_b"] - before["t_b"]) - (row["t_a"] - before["t_a"])) <= RUN_SLACK_S:
+            runs[-1].append(row)
+        else:
+            runs.append([row])
+    return [run for run in runs if len(run) >= 2]
+
+
 def _aligned(rows, slope):
     good = [r for r in rows if r["ber"] < 0.3]
     frac = f"{len(good)}/{len(rows)}"
@@ -46,7 +67,25 @@ def _aligned(rows, slope):
     steps = [(b["t_b"] - a["t_b"]) / (b["t_a"] - a["t_a"]) for a, b in zip(good, good[1:]) if b["t_a"] > a["t_a"]]
     in_step = sum(0.95 <= s <= 1.05 for s in steps)
     forward = all(s > 0 for s in steps)
-    return bool(steps) and forward and in_step / len(steps) >= 0.7, frac + " (edited)"
+    if steps and forward and in_step / len(steps) >= 0.7:
+        return True, frac + " (edited)"
+    # an edit that puts sections in another order, or a track that repeats itself, so a chunk is found in an earlier repeat (Samarkande's Daydream):
+    # at least half of the copy is found in stretches of 40 s or more, and one of them is a minute or more and close
+    runs = _runs(rows)
+    if sum(map(len, runs)) * 2 >= len(rows) and any(len(run) >= 3 and statistics.median(r["ber"] for r in run) <= 0.2 for run in runs):
+        return True, frac + " (edited, in pieces)"
+    return False, frac + " (edited)"
+
+
+def _undo_speed(copy, factor, how, out):
+    """The copy played `factor` times slower: like a turntable (tempo and pitch together), or the tempo alone (a copy sped up with its pitch kept)."""
+    if how == "turntable":
+        sr = int(_probe(copy, "stream=sample_rate"))
+        change = f"asetrate={round(sr / factor)},aresample={sr}"
+    else:
+        change = f"atempo={1 / factor:.6f}"  # factor is between 0.88 and 1.12, inside what one atempo can do
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", copy, "-af", change, out], check=True)
+    return out
 
 
 def same_recording(copy, ref, tmp):
@@ -61,24 +100,21 @@ def same_recording(copy, ref, tmp):
     if ok:
         return True, {**info, "how": "chunks align (copy cut or faded)"}
     # speed difference: estimate it from how fast matched chunks advance (robust to cuts), else from the
-    # length ratio; then resample the copy (turntable-style) and try again
+    # length ratio; then undo it on the copy, turntable-style, else the tempo alone, and try again
     good = [r for r in rows if r["ber"] < 0.3]
     steps = sorted((b["t_b"] - a["t_b"]) / (b["t_a"] - a["t_a"]) for a, b in zip(good, good[1:])
                    if b["t_a"] > a["t_a"] and 0.88 < (b["t_b"] - a["t_b"]) / (b["t_a"] - a["t_a"]) < 1.12)
     factor = steps[len(steps) // 2] if len(steps) >= 3 else duration(ref) / duration(copy)
     if 0.88 < factor < 1.12 and abs(factor - 1) > 0.004:
         os.makedirs(tmp, exist_ok=True)
-        sr = int(_probe(copy, "stream=sample_rate"))
-        adj = os.path.join(tmp, "speed_adjusted.wav")
-        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", copy, "-af",
-                        f"asetrate={round(sr / factor)},aresample={sr}", adj], check=True)
-        rows2, slope2 = fpdrift.analyse(fp.fingerprint(adj), b)
-        ok2, frac2 = _aligned(rows2, slope2)
-        info.update({"speed_factor": round(factor, 4), "adjusted_chunks": frac2,
-                     "adjusted_slope": round(slope2, 3) if slope2 else None})
-        if ok2:
-            return True, {**info, "how": f"same recording; your copy plays {abs(factor - 1) * 100:.1f}% "
-                                          f"{'fast' if factor > 1 else 'slow'}"}
+        info["speed_factor"] = round(factor, 4)
+        plays = f"your copy plays {abs(factor - 1) * 100:.1f}% {'fast' if factor > 1 else 'slow'}"
+        for how, said, prefix in (("turntable", plays, "adjusted"), ("tempo", plays + " with its pitch kept", "tempo_adjusted")):
+            rows2, slope2 = fpdrift.analyse(fp.fingerprint(_undo_speed(copy, factor, how, os.path.join(tmp, "speed_adjusted.wav"))), b)
+            ok2, frac2 = _aligned(rows2, slope2)
+            info.update({f"{prefix}_chunks": frac2, f"{prefix}_slope": round(slope2, 3) if slope2 else None})
+            if ok2:
+                return True, {**info, "how": f"same recording; {said}"}
     return False, {**info, "how": "no match"}
 
 

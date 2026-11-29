@@ -245,17 +245,29 @@ def option(t, rel, it):
     return {"pos": t.get("pos") or "", "artist": artist, "title": title, "dur": t["dur"] or "", "gap": round(it["secs"] - length) if length and it["secs"] else None}
 
 
+def listed_length(rel, pressings, title):
+    """The track's length as the record's master or another of its pressings lists it, for a release that lists none. "" if none of them does."""
+    where = [f"/masters/{rel['master_id']}"] if rel.get("master_id") else []
+    where += [f"/releases/{r['id']}" for r in pressings if r["id"] != rel["id"]][:2]
+    for path in where:
+        for t in (d.get(path) or {}).get("tracklist") or []:
+            if plain(t.get("title")) == plain(title) and secs(t.get("duration")):
+                return t["duration"]
+    return ""
+
+
 def resolve(it, history, library_keys):
     out = {"key": it["key"], "src": it["src"], "file": it["file"], "secs": it["secs"], "kbps": it["kbps"],
            "status": "notfound", "reasons": [], "notes": []}
     sa, st = it.get("search_artist") or "", it.get("search_title") or ""
     tries = []
-    if sa:
-        tries += [dict(artist=sa, track=st), dict(q=f"{sa} {st}")]
-        if it.get("alt_artist"):
-            tries += [dict(artist=it["alt_artist"], track=st)]
-    else:
-        tries += [dict(q=st), dict(track=st)]
+    for spelled in d.spellings(st):  # the title as the file has it, then as records write it ("L' Ennemi" is found as "L'Ennemi")
+        if sa:
+            tries += [dict(artist=sa, track=spelled), dict(q=f"{sa} {spelled}")]
+            if it.get("alt_artist"):
+                tries += [dict(artist=it["alt_artist"], track=spelled)]
+        else:
+            tries += [dict(q=spelled), dict(track=spelled)]
     results = []
     for t in tries:
         res = d.search(**t)
@@ -390,6 +402,8 @@ def resolve(it, history, library_keys):
     title, artist = clean_title(t_title, (track or versions[0]).get("pos"), base_artist)
     out["artist"], out["title"] = artist, title
     out["how"] = how
+    if track and not secs(track["dur"]):
+        track = dict(track, dur=listed_length(rel, rs, track["title"]))  # a vinyl often lists no lengths and its CD does: without one, a 90-second clip passed for the song
     if track and secs(track["dur"]):
         diff = round(it["secs"] - secs(track["dur"]))
         out["dur_diff"] = diff

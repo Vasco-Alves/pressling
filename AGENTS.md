@@ -254,11 +254,24 @@ JSON-aware tool: if it stops being valid JSON, the page refuses to save answers 
   of the same song only in a few.
 - **Sped-up rips.** Many uploads play 3–8% fast (turntable pitch +8%). "Shorter than the record" can mean
   faster, not cut. `same` estimates the speed from how fast matched chunks advance and resamples.
+- **Sped up with the pitch kept.** Some uploads change the tempo and keep the pitch (a key lock), so undoing them like a
+  turntable fails. `same` then undoes the tempo alone and says so ("plays 9.0% fast with its pitch kept"). Samarkande's
+  Daydream was one, and an edit a minute shorter too. That track repeats itself, so pieces of the edit were found in
+  earlier repeats, out of order. `same` counts a copy as edited "in pieces" when at least half of it is found in
+  stretches of 40 s or more and one of them, a minute or longer, matches closely. A track that only shares a loop
+  (Acid Ted 2000 and Respec', the two sides of one record) is found at one place over and over, so it doesn't pass.
+- **Clips.** `same` gets the speed from the matched pieces or the length ratio. A 90-second clip gives neither, so a
+  fast clip isn't recognised (M.C.D.'s L'Ennemi, 5% fast): sweep the speeds by hand for those.
 - **DJ-mix segments.** A file that exactly matches a track length on a *mixed* compilation is a mix cut
   (often pitched up). The full version is usually wanted; ask.
 - **Spelling and naming.** Discogs varies: Doctor/Doktor, Millenium/Millennium, "Meteor 7 Mix" vs "Meteor Seven
   Remix", "Kai Tracid Mix" vs "Kai Tracid Cut". Several acts can share a name (Discogs adds "(2)"; strip it).
   Search variants with `scan`.
+- **Apostrophes.** Discogs's search finds "L'Ennemi" but not "L' Ennemi" (a file name's spacing) or "L’Ennemi" (a curly
+  apostrophe), and an artist-and-track search finds none of them. That made M.C.D.'s Tempora E.P. look absent from
+  Discogs. Searches now try the title as written, then as records write it (`discogs.spellings`).
+- **Pressings without lengths.** A vinyl often lists no lengths and its CD does. With no length to go by, a 90-second
+  clip passed for the whole song; `resolve` now takes the length from the master or another pressing.
 - **Popular artists.** The first pass fetches only the 3 earliest masters; artists with many releases can hide
   the right record. `scan` looks wider.
 - **Uploader junk.** YouTube channel names end up as the artist tag; video titles carry "(Acid 1996)",

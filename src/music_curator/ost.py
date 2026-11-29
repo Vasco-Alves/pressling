@@ -61,12 +61,13 @@ def resolve(it, history, library_keys, loose=False):
     title, game, artist = it["title"], it.get("game", ""), it.get("artist", "")
     st = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", title).strip()
     tries = []
-    if artist:
-        tries.append(dict(artist=artist, track=st))
-    if game:
-        tries += [dict(q=f"{game} {st}"), dict(release_title=game, track=st)]
-        if loose:  # the soundtrack by the game's name alone, for a track listed under another name ("Menu" for "Main Menu")
-            tries += [dict(release_title=game), dict(q=f"{game} soundtrack")]
+    for spelled in d.spellings(st):  # as the file has it, then as records write it ("L' Ennemi" is found as "L'Ennemi")
+        if artist:
+            tries.append(dict(artist=artist, track=spelled))
+        if game:
+            tries += [dict(q=f"{game} {spelled}"), dict(release_title=game, track=spelled)]
+    if game and loose:  # the soundtrack by the game's name alone, for a track listed under another name ("Menu" for "Main Menu")
+        tries += [dict(release_title=game), dict(q=f"{game} soundtrack")]
     results = []
     for t in tries:
         res = d.search(**t)

@@ -152,6 +152,14 @@ def clean_name(name):
     return re.sub(r"\s\(\d+\)$", "", (name or "").strip())
 
 
+def spellings(title):
+    """The ways to search for a title: as it's written, then the way records write it, if that's different. Discogs's search finds
+    "L'Ennemi" but not "L' Ennemi" (how a file name may space it) or "L’Ennemi" (a curly apostrophe), not even with the artist named."""
+    title = title or ""
+    usual = re.sub(r"(?<![\w'])([^\W\d_])'\s+(?=\w)", r"\1'", re.sub(r"[’‘ʼ`´]", "'", title))  # a one-letter word cut short: "L' Ennemi", not "Rockin' Robin" or "Rock 'N' Roll"
+    return [title] if usual == title else [title, usual]
+
+
 def cond_artists(arts):
     return [{"name": clean_name(a.get("name")), "anv": a.get("anv") or "",
              "join": a.get("join") or "", "id": a.get("id")} for a in (arts or [])]
@@ -228,9 +236,9 @@ def lookup(item, max_releases=5):
            "year_hint": item.get("year_hint"), "file_secs": file_duration(item["src"]),
            "searches": [], "releases": [], "masters": {}}
 
-    attempts = [dict(artist=artist, track=re.sub(r"\s*\([^)]*\)", "", title))]
-    attempts.append(dict(q=f"{artist} {re.sub(r'[(][^)]*[)]', '', title)}"))
-    attempts.append(dict(track=re.sub(r"\s*\([^)]*\)", "", title)))
+    attempts = []
+    for spelled in spellings(re.sub(r"\s*\([^)]*\)", "", title)):  # as written, then as records write it ("L' Ennemi" is found as "L'Ennemi")
+        attempts += [dict(artist=artist, track=spelled), dict(q=f"{artist} {spelled}"), dict(track=spelled)]
     results = []
     for a in attempts:
         res = search(**a)

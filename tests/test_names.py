@@ -516,5 +516,75 @@ class AfterTheSecondReview(unittest.TestCase):
         self.assertFalse(resolve.same_title("Love = Pain = Joy", "Love"), "three words in one alphabet are one title")
 
 
+class AnApostropheWrittenAnotherWay(WithDiscogs):
+    """Discogs's search finds "L'Ennemi" but not "L' Ennemi", as a file name may space it, nor "L’Ennemi", with a curly apostrophe: not even with the
+    artist named. So M.C.D.'s L'Ennemi was "not found on Discogs", though its record is there."""
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(discogs, "search", self.discogs)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def discogs(self, **kw):
+        """Answers the way Discogs's search does: an apostrophe stays inside its word, and a title with one isn't found by artist and track."""
+        self.fake.calls.append(kw)
+        found = []
+        for rid, r in self.fake.releases.items():
+            artist = r["artists"][0]["name"]
+            if "q" in kw:
+                words = f"{artist} {r['title']} {' '.join(t['title'] for t in r['tracklist'])}".lower().split()
+                hit = all(word in words for word in kw["q"].lower().split())
+            else:
+                hit = not re.search("['’]", kw["track"]) and resolve.norm(kw.get("artist")) == resolve.norm(artist) and any(resolve.norm(kw["track"]) == resolve.norm(t["title"]) for t in r["tracklist"])
+            if hit:
+                found.append(dict(id=rid, title=f"{artist} - {r['title']}", year=str(r["year"]), country="FR", format=["Vinyl"], label=["Label"], catno="L",
+                                  style=r["styles"], genre=["Electronic"], master_id=r["master_id"]))
+        return found
+
+    def test_the_way_records_write_it_is_tried_after_the_way_the_file_does(self):
+        for written, tried in (("L' Ennemi", ["L' Ennemi", "L'Ennemi"]), ("L’Ennemi", ["L’Ennemi", "L'Ennemi"]), ("d'  Amour", ["d'  Amour", "d'Amour"]),
+                               ("Don’t Stop", ["Don’t Stop", "Don't Stop"]), ("Rockin' Robin", ["Rockin' Robin"]), ("Rock 'N' Roll", ["Rock 'N' Roll"]), ("Song", ["Song"])):
+            self.assertEqual(discogs.spellings(written), tried, written)
+
+    def test_a_title_spaced_after_its_apostrophe_is_found(self):
+        self.file("M.C.D. - L' Ennemi")
+        self.fake.add("M.C.D.", "Tempora E.P.", [("A1", "Le Feu", "7:11"), ("A2", "L'Ennemi", LENGTH)], year=1994)
+        self.run_it()
+        self.assertEqual(self.in_library(), ["Acid/M.C.D. - L'Ennemi.mp3"])
+        self.assertEqual(self.fake.calls[0], dict(artist="M.C.D.", track="L' Ennemi"), "the file's own way first")
+
+    def test_and_one_with_a_curly_apostrophe(self):
+        self.file("M.C.D. - L’Ennemi")
+        self.fake.add("M.C.D.", "Tempora E.P.", [("A2", "L'Ennemi", LENGTH)], year=1994)
+        self.run_it()
+        self.assertEqual(self.in_library(), ["Acid/M.C.D. - L'Ennemi.mp3"])
+
+    def test_a_title_found_as_the_file_writes_it_is_not_looked_up_again(self):
+        self.file("M.C.D. - L' Ennemi")
+        self.fake.add("M.C.D.", "Tempora E.P.", [("A2", "L' Ennemi", LENGTH)], year=1994)  # a record that spaces it the same way
+        self.run_it()
+        self.assertEqual(self.in_library(), ["Acid/M.C.D. - L' Ennemi.mp3"])
+        self.assertEqual(self.fake.calls, [dict(artist="M.C.D.", track="L' Ennemi"), dict(q="M.C.D. L' Ennemi")])
+
+    def test_a_clip_waits_though_the_pressing_it_was_found_on_lists_no_lengths(self):
+        """The vinyl lists no lengths and the CD does: without one, the 90-second clip went in as the whole song."""
+        self.file("M.C.D. - L' Ennemi")
+        vinyl = self.fake.add("M.C.D.", "Tempora E.P.", [("A1", "Le Feu", ""), ("A2", "L'Ennemi", "")], year=1994)
+        cd = self.fake.add("M.C.D.", "Tempora E.P.", [("3.", "Le Feu", "7:11"), ("4.", "L'Ennemi", "6:58")], year=1994, descriptions=("EP",))
+        for rid in (vinyl, cd):
+            self.fake.releases[rid]["master_id"] = 99  # one record, two pressings
+        self.run_it()
+        self.assertEqual(self.in_library(), [])
+        self.assertIn("shorter than the record (6:58)", self.waiting()[KEY.format("M.C.D. - L' Ennemi")]["why"])
+
+    def test_the_length_comes_from_the_master_first(self):
+        listed = {"/masters/7": {"tracklist": [{"title": "Le Feu", "duration": "7:11"}, {"title": "L'Ennemi", "duration": "6:58"}]}}
+        with mock.patch.object(resolve.d, "get", side_effect=listed.get) as get:
+            self.assertEqual(resolve.listed_length({"id": 1, "master_id": 7}, [{"id": 1}, {"id": 2}], "L'Ennemi"), "6:58")
+            self.assertEqual(resolve.listed_length({"id": 1, "master_id": 7}, [{"id": 1}], "Senses"), "", "a track nobody lists a length for has none")
+        self.assertEqual([c.args[0] for c in get.call_args_list], ["/masters/7", "/masters/7"])
+
+
 if __name__ == "__main__":
     unittest.main()

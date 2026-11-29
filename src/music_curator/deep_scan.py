@@ -22,9 +22,10 @@ def main(argv=None):
       want = d.base_title(it["title"])
       found = {}
       queries = []
-      for a in it.get("artists") or []:
-          queries += [dict(artist=a, track=it["title"]), dict(q=f"{a} {it['title']}")]
-      queries.append(dict(track=it["title"]))
+      for spelled in d.spellings(it["title"]):  # as written, then as records write it ("L' Ennemi" is found as "L'Ennemi")
+          for a in it.get("artists") or []:
+              queries += [dict(artist=a, track=spelled), dict(q=f"{a} {spelled}")]
+          queries.append(dict(track=spelled))
       if it.get("q"):
           queries.append(dict(q=it["q"]))
       for q in queries:
