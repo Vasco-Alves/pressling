@@ -2093,7 +2093,7 @@ async function swapNow(song, row) { // Use found version, with a way to fetch it
     if (st.state === "failed") return line.replaceChildren(icon("warn", 14), " ", st.said); // nothing changed: the song stays on To check with the reason
     if (st.state === "done") {
       toast(st.said);
-      if (await safeLoad()) route();
+      if (await safeLoad()) route(); // (if it's the song that's on, it goes on with the new copy: followFile)
       return;
     }
     line.textContent = words[st.state] || "Working on it…";
@@ -3146,6 +3146,17 @@ function quietEnd() { // all that's left of the song is quiet: what comes next c
   if (!s || !s.edges || outgoing || audio.paused || audio.seeking || dragging || !isFinite(audio.duration) || audio.currentTime >= audio.duration || audio.currentTime < soundTo(s, audio)) return;
   audio.currentTime = audio.duration;
 }
+const again = new Map(); // songs asked for afresh after their sound failed partway (their file may have changed under them, as when a better copy is swapped in from a terminal): once each
+const audioUrl = (s) => `/audio/${s.id}?v=${s.v}${again.has(s.id) ? `-${again.get(s.id)}` : ""}`; // the file's version is in the address, so the browser never mixes the sound of two copies of a song
+function carryOn() { // the song that's on goes on from where it is, from its file as it is now (moved by a genre change, or a better copy swapped in): the same play, still counted as one
+  const counted = { ...heard };
+  loadCurrent(wanted, audio.currentTime);
+  Object.assign(heard, counted, { at: null });
+}
+function followFile() { // the library was read again: if the song that's on has a new file now (a better copy swapped in, here or from a terminal, or moved to another genre), it goes on from there
+  const s = current(), src = audio.getAttribute("src");
+  if (s && src && src !== audioUrl(s)) carryOn();
+}
 function loadCurrent(autoplay = true, at = 0) {
   const s = current();
   if (!s) return;
@@ -3157,7 +3168,7 @@ function loadCurrent(autoplay = true, at = 0) {
   listenAgain();
   topUpRadio();
   matchLevel(s);
-  audio.src = `/audio/${s.id}`;
+  audio.src = audioUrl(s);
   if (autoplay) audio.play().catch(() => {});
   showSong(s);
 }
@@ -3207,13 +3218,13 @@ function watchFade() {
   if (now.album && fold(now.album).trim() === fold(next.album).trim()) return;
   const left = soundTo(now, audio) - audio.currentTime, deck = decks.find((d) => d !== audio);
   if (left > fadeSecs + 12) return;
-  if (armedId !== next.id) { // ready a little ahead, so it can start the moment it's needed
+  if (armedId !== next.id || deck.getAttribute("src") !== audioUrl(next)) { // ready a little ahead, so it can start the moment it's needed (and again if its file has changed meanwhile)
     armedId = next.id;
     if (quietOn(next)) learnEdges(next); // it may have become next only now (Play next, the queue moved): it's measured before it comes in
     deck.preload = "auto";
-    deck.src = `/audio/${next.id}`;
+    deck.src = audioUrl(next);
     const from = soundFrom(next); // past its own quiet start
-    if (from) deck.addEventListener("loadedmetadata", () => { if (armedId === next.id && deck.getAttribute("src") === `/audio/${next.id}`) deck.currentTime = from; }, { once: true });
+    if (from) deck.addEventListener("loadedmetadata", () => { if (armedId === next.id && deck.getAttribute("src") === audioUrl(next)) deck.currentTime = from; }, { once: true });
     return;
   }
   if (left <= fadeSecs && !audio.paused && !audio.seeking && !dragging && deck.readyState >= 3 && soundTo(next, deck) - deck.currentTime >= fadeSecs) startFade(n, deck); // (never into a song with less sound left than the fade)
@@ -4118,19 +4129,22 @@ const startOver = () => { // a crossfade under way is over: this song from its s
   listenAgain();
 };
 const goBack = () => (audio.currentTime > soundFrom(current()) + 4 ? startOver() : step(-1)); // Previous, on the page or on the keyboard's media key: the start of this song first, then the one before
-let failed = 0; // songs in a row the browser couldn't play
+let failed = 0, playedId = ""; // songs in a row the browser couldn't play; the last song that played
 onDeck("ended", () => { if (P.repeat === "one") { startOver(); audio.play().catch(() => {}); } else step(1); });
 onDeck("error", () => {
   const s = current(), src = audio.getAttribute("src");
-  if (s && src && src !== `/audio/${s.id}`) loadCurrent(wanted, audio.currentTime); // its file moved while it played (a genre change does that): carry on from the same place in the file where it is now
-  else if (src) { // one file the browser can't play doesn't end the music: on to the next, three in a row at most, and never while you're judging songs
+  if (s && src && src !== audioUrl(s)) carryOn(); // its file moved or changed while it played (a genre change, a better copy): it goes on from the same place, from the file as it is now
+  else if (s && src && playedId === s.id && !again.has(s.id)) { // it was playing, so the browser can play it: something went wrong on the way (the app was started again, its file changed under it). Once, it's asked for afresh, from the same place
+    again.set(s.id, Date.now());
+    carryOn();
+  } else if (src) { // one file the browser can't play doesn't end the music: on to the next, three in a row at most, and never while you're judging songs
     const on = wanted && P.label !== "To check" && ++failed <= 3 && upNext() >= 0;
     toast(`${s ? songName(s) || s.file : "This file"} can't be played in the browser.${on ? " On to the next." : ""}`);
     if (on) step(1);
     else audio.pause();
   }
 });
-onDeck("playing", () => { failed = 0; });
+onDeck("playing", () => { failed = 0; playedId = current() ? current().id : ""; });
 onDeck("seeking", () => { quietFor = ""; }); // moved by hand before its sound was measured: it stays where it was put
 onDeck("timeupdate", () => {
   countListening();
@@ -4557,7 +4571,7 @@ window.addEventListener("keydown", (e) => {
   else if (e.key === "/" && !typing && $("#song-search")) { e.preventDefault(); $("#song-search").focus(); }
 });
 async function safeLoad() {
-  try { await load(); paintPanel(); return true; } catch { view.replaceChildren(el("p", { class: "empty" }, "Couldn't read the library. Is the server still running?")); return false; }
+  try { await load(); paintPanel(); followFile(); return true; } catch { view.replaceChildren(el("p", { class: "empty" }, "Couldn't read the library. Is the server still running?")); return false; }
 }
 safeLoad().then((ok) => {
   if (!ok) return;

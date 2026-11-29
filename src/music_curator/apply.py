@@ -20,6 +20,7 @@ from . import config, folders, library, saving, tagwriter, webapp
 
 SET_ASIDE = "Set aside"
 TEMP_PREFIX, TEMP_SUFFIX = ".tmp_apply_", ".part"  # not an audio extension, so a player never lists one left behind
+IN_USE_TRIES, IN_USE_WAIT_S = 6, 0.5  # a file another program has open is tried this many times, this far apart, before it's left where it was
 ASKS_ABOUT_GENRE = re.compile(r"genre toss-up|genre (is )?a guess", re.I)  # the notes that make the page ask about a song's genre
 RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 
@@ -197,15 +198,29 @@ def _whole(src, dst):
 
 
 def _move(src, dst):
-    """Move a file, leaving nothing half done if it won't go (a song that's playing can't be moved)."""
+    """Move a file, leaving nothing half done if it won't go. One another program has open just then (Windows looking at it, a player
+    reading it) is tried again for a few seconds; one it keeps open stays where it was, and the error says so (folders.in_use)."""
     if os.path.exists(dst):
         raise OSError(f"{dst} is already there")
+    made, folder = [], os.path.dirname(dst)  # the folders made for it, deepest first: a move that doesn't happen leaves none behind
+    while folder and not os.path.isdir(folder) and os.path.dirname(folder) != folder:
+        made.append(folder)
+        folder = os.path.dirname(folder)
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     try:
-        shutil.move(src, dst, copy_function=_whole)  # on the same drive it's renamed in one step; to another drive it's copied first
+        for left in reversed(range(IN_USE_TRIES)):
+            try:
+                shutil.move(src, dst, copy_function=_whole)  # on the same drive it's renamed in one step; to another drive it's copied first
+                return
+            except BaseException as ex:
+                if os.path.exists(src) and os.path.exists(dst):  # copied to another drive, but the original wouldn't let go
+                    os.remove(dst)
+                if not (left and folders.in_use(ex)):
+                    raise
+            time.sleep(IN_USE_WAIT_S)
     except BaseException:
-        if os.path.exists(src) and os.path.exists(dst):  # copied to another drive, but the original wouldn't let go
-            os.remove(dst)
+        for folder in made:
+            _remove_if_empty(folder)
         raise
 
 

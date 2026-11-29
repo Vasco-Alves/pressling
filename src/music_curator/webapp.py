@@ -1200,7 +1200,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         left = last - first + 1
         try:
-            with open(path, "rb") as f:
+            with folders.open_shared(path) as f:  # opened so it can still be swapped or moved while it plays: then the rest of this copy still comes
                 f.seek(first)
                 while left > 0:
                     chunk = f.read(min(256 * 1024, left))

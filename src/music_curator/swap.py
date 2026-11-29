@@ -122,7 +122,12 @@ def swap_in(paths, song_path, new_audio, url="", why=""):
                     if f.read(3) == b"\xff\xd8\xff":  # a JPEG already: kept as it is
                         break
             cover = cover if os.path.isfile(cover) and os.path.getsize(cover) else None
-        apply._move(song_path, aside)  # (a song that's playing can't be moved: then nothing has changed yet)
+        try:
+            apply._move(song_path, aside)  # (playing in the app it can go: the app opens songs so they can. If it won't, nothing has changed yet)
+        except OSError as ex:
+            if folders.in_use(ex):
+                raise Fail("Another program has your copy open (a music player, maybe), so it couldn't be moved: close it there and try again.") from ex
+            raise
         writer, row = None, None
         try:
             writer = tagwriter.Writer(lib, paths["log"], say=lambda _: None)

@@ -451,7 +451,7 @@ class CopiesThatArriveWhole(Base):
     def test_a_move_to_another_drive_stopped_halfway_leaves_the_song_where_it_was(self):
         with self.other_drive(), mock.patch.object(apply.shutil, "copy2", self.stopped_halfway), self.assertRaises(KeyboardInterrupt):
             apply._move(self.src, self.dst)
-        self.assertEqual(os.listdir(os.path.dirname(self.dst)), [])
+        self.assertFalse(os.path.exists(os.path.dirname(self.dst)), "no half song, no temporary file, and not even the folder made for it")
         self.assertEqual(self.read(self.src), b"all of the song")
 
     def test_both_still_do_their_job(self):

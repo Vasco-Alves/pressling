@@ -24,6 +24,7 @@ sys.stdout.write(path or '')
 TITLES = dict(library="Choose your library folder", inbox="Choose a folder where you put downloaded songs",
               review="Choose the folder of songs waiting for a decision", export="Choose where to copy the songs", playlists="Choose where to save the playlists")
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0  # no console window behind the folder window
+IN_USE = (32, 33)  # what Windows says when another program has a file open (or part of it locked), so it can't be moved or replaced
 COUNT_LIMIT_S = 1.5
 MAX_INBOX = 20
 _pick_lock = threading.Lock()
@@ -78,6 +79,32 @@ def _same(a, b):
 
 def _inside(child, parent):
     return os.path.normcase(child).startswith(os.path.normcase(parent).rstrip("\\/") + os.sep)
+
+
+def in_use(ex):
+    """Whether an error means another program has the file open, so it couldn't be moved or replaced (that only happens on Windows)."""
+    return getattr(ex, "winerror", None) in IN_USE
+
+
+def open_shared(path):
+    """Open a song to read it, the way the app does while it plays: on Windows a file that's open can't be moved or renamed until it's
+    closed, so a song that's playing couldn't be swapped, moved to another genre or set aside. Opened like this it can, and what's read
+    goes on coming from the copy that was opened, wherever it has gone. (Elsewhere an open file never stands in the way.)"""
+    if os.name != "nt":
+        return open(path, "rb")
+    import _winapi
+    import msvcrt
+    handle = _winapi.CreateFile(os.path.abspath(path), _winapi.GENERIC_READ, 1 | 2 | 4, 0, _winapi.OPEN_EXISTING, 0, 0)  # others may read it, write it, and move or delete it meanwhile
+    try:
+        fd = msvcrt.open_osfhandle(handle, os.O_RDONLY)
+    except BaseException:
+        _winapi.CloseHandle(handle)
+        raise
+    try:
+        return open(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
 
 
 def _count_audio(path, recursive):
