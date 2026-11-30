@@ -192,6 +192,8 @@ def counts(found, record):
 
 def _where(entry, inbox_songs):
     """What became of a song brought before, in words for the person."""
+    if entry.get("same_as"):
+        return f"The same recording as your {os.path.splitext(os.path.basename(entry['same_as']))[0]}"
     song = inbox_songs.get(webapp.norm(entry.get("file") or ""))
     if song and song["done"]:
         return "In your library"
@@ -350,18 +352,59 @@ def official_details(entry, yt=None):
     return dict(line, secs=info.get("duration")) if line else None
 
 
-def official_tags(entry, details):
+GENERIC_PART = re.compile(r"(?:19|20)\d\d|remaster(?:ed)?|original|extended|radio|single|club|fulllength|album|short|long|mix|version|edit|cut")  # (as keys.plain writes them)
+NEWER = re.compile(r"re-?work|remake|\bvip\b|re-?edit|bootleg", re.I)  # a version made later than the song: the copyright line can be the song's, not this version's
+
+
+def _a_mix(title):
+    """Does the title name a particular mix, rather than only how the song was cut or mastered? "(Hardtrance 1997 Mix)" does; "(Remastered Original Mix)" doesn't."""
+    return any(GENERIC_PART.sub("", w) for w in _version(title)[1])
+
+
+def _on_the_record(found, title):
+    """Is the record Discogs found for a brought song that very song, in that very mix if the title names one?"""
+    if not found or not found.get("year"):
+        return False
+    tracks = [o.get("title") or "" for o in found.get("options") or [] if isinstance(o, dict)] or [found.get("title") or ""]
+    base, said = _version(title)
+    return any(_version(t)[0] == base and (not _a_mix(title) or _version(t)[1] == said) for t in tracks)
+
+
+def original_year(title, details, found=None):
+    """The year a brought song first came out, as far as the evidence goes. Its upload gives the date the release was put online, and a digital reissue keeps that
+    date (Polaris Dream, from 1996, is dated 2006), so an earlier year wins: one in its title (not a remaster's), the record Discogs found for it (for its very mix,
+    when the title names one), or the upload's copyright line (not for a rework, which is younger than the song it reworks)."""
+    released = str(details.get("released") or "")
+    years = [int(released[:4])] if re.match(r"(?:19|20)\d\d", released) else []
+    years += [int(y) for y in re.findall(r"(?<!\d)((?:19|20)\d\d)(?!\d)", title) if not re.search(rf"{y}\s*remaster|remaster(?:ed)?\s*{y}", title, re.I)]
+    copyright = str(details.get("year") or "")  # (the earlier of the copyright line and the release date)
+    if copyright.isdigit() and not NEWER.search(title):
+        years.append(int(copyright))
+    if _on_the_record(found, title):
+        years.append(int(found["year"]))
+    return str(min(years)) if years else ""
+
+
+def official_tags(entry, details, found=None):
     """The tags a brought song goes in with when its official upload is what there is to go by: credited as on Spotify, titled as its release has it, the release's
-    album unless it's a single (named after the song), and the year it came out. The link is the upload, and the cover its art."""
+    album unless it's a single (named after the song), and the year it first came out (original_year). The link is the upload, and the cover its art."""
     title = as_title(details.get("title") or entry.get("title") or "")
     album = str(details.get("album") or "")
     if not album or _version(album)[0] == _version(title)[0]:
         album = ""
-    released = str(details.get("released") or "")
-    year = released[:4] if re.match(r"(?:19|20)\d\d", released) else str(details.get("year") or "")
     spelled = {keys.plain(a): a for a in details.get("artists") or [] if isinstance(a, str) and a.strip()}  # Spotify's credit, each name as the release spells it: "GIGI D'AGOSTINO" is Gigi D'Agostino
     credit = [spelled.get(keys.plain(a), a) for a in credit_of(entry)] or list(spelled.values())
-    return dict(artist=" & ".join(credit), title=title, album=album, year=year, discogs=entry["url"], cover_url=f"https://i.ytimg.com/vi/{entry['url'][-11:]}/maxresdefault.jpg")
+    return dict(artist=" & ".join(credit), title=title, album=album, year=original_year(title, details, found), discogs=entry["url"],
+                cover_url=f"https://i.ytimg.com/vi/{entry['url'][-11:]}/maxresdefault.jpg")
+
+
+def mark_same(paths, song_id, path):
+    """Note that a song brought before is the very recording of one of yours (`path`): your Spotify playlists then know your copy is that track. False if it couldn't be noted."""
+    record = read_record(paths)
+    if record is None or song_id not in record:
+        return False
+    record[song_id] = dict(record[song_id], same_as=path)
+    return _write_record(paths, record)
 
 
 ART = re.compile(r"https://i\.ytimg\.com/vi/([A-Za-z0-9_-]{11})/maxresdefault\.jpg")

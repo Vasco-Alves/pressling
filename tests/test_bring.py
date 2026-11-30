@@ -448,6 +448,18 @@ class WhatsKeptForCurate(unittest.TestCase):
         tags = bring.official_tags(dict(entry, artists=["GIGI D'AGOSTINO"]), dict(title="L'amour Toujours (Tanzen Vision Rmx)", artists=["Gigi D'Agostino"], album="Tecno Fes"))
         self.assertEqual(tags["artist"], "Gigi D'Agostino", "Spotify's credit, spelled as the release spells it")
 
+    def test_the_year_it_first_came_out(self):
+        year = bring.original_year
+        self.assertEqual(year("Polaris Dream", dict(released="2006-08-22", year="1996")), "1996", "a digital reissue keeps the date it went online")
+        self.assertEqual(year("Join Me (Schranz Rework)", dict(released="2025-08-08", year="2000")), "2025", "a rework is younger than the song it reworks")
+        self.assertEqual(year("Vision (Hardtrance 1997 Mix)", dict(released="2008-11-14", year="2008")), "1997")
+        self.assertEqual(year("Release Of Fantasy (2025 Remastered Version)", dict(released="2025-11-07", year="2025")), "2025", "a remaster's year says nothing older")
+        found = dict(year=1997, title="Release Of Fantasy", options=[dict(title="Release Of Fantasy"), dict(title="Release Of Fantasy (Radio Edit)")])
+        self.assertEqual(year("Release Of Fantasy (2025 Remastered Version)", dict(released="2025-11-07", year="2025"), found), "1997", "the record has the song: a remaster is that recording")
+        found = dict(year=1995, title="Astrosyn", options=[dict(title="Astrosyn"), dict(title="Astrosyn (Club Mix)")])
+        self.assertEqual(year("Astrosyn (Timo Maas Remix)", dict(released="2011-02-01", year="2011"), found), "2011", "the record doesn't have this mix: its year says nothing")
+        self.assertEqual(year("Astrosyn (Club Mix)", dict(released="2011-02-01", year="2011"), found), "1995")
+
     def test_one_brought_by_0_1_18_has_its_upload_read_again(self):
         yt = FakeYouTube(uploads={"AAAAAAAAAAA": (461, official("Life Is Too Short", "Kai Tracid"))})
         details = bring.official_details(dict(url="https://www.youtube.com/watch?v=AAAAAAAAAAA"), yt)
@@ -557,9 +569,23 @@ class CuratingWhatWasBrought(WithDiscogs):
 
     def test_a_song_already_in_your_library_never_goes_in_twice(self):
         self.brought("RomancePlanet - DREAM", ["RomancePlanet"], dict(title="DREAM", artists=["RomancePlanet"], album="EVOLUTION", released="2025-08-08"))
-        _, done = self.run_it()
+        with mock.patch("music_curator.samerec.same_recording", return_value=(False, dict(how="no match"))):
+            _, done = self.run_it()
         self.assertEqual(done["added"], 0)
-        self.assertIn("already in your library", self.waiting()[KEY.format("RomancePlanet - DREAM")]["why"].lower())
+        self.assertIn("already in your library", self.waiting()[KEY.format("RomancePlanet - DREAM")]["why"].lower(), "they sound different: it waits as ever")
+        self.assertNotIn("same_as", next(iter(bring.read_record(self.paths).values())))
+
+    def test_the_very_recording_of_one_of_yours_is_noted_as_yours(self):
+        self.brought("RomancePlanet - DREAM", ["RomancePlanet"], dict(title="DREAM", artists=["RomancePlanet"], album="EVOLUTION", released="2025-08-08"))
+        with mock.patch("music_curator.samerec.same_recording", return_value=(True, dict(how="fingerprints match"))):
+            _, done = self.run_it()
+        self.assertEqual(done["added"], 0)
+        self.assertIn("The same recording as your RomancePlanet - DREAM", self.waiting()[KEY.format("RomancePlanet - DREAM")]["why"])
+        self.assertEqual(webapp.norm(next(iter(bring.read_record(self.paths).values()))["same_as"]), webapp.norm(self.dream))
+        collection = webapp.Collection(self.paths)
+        collection.refresh()
+        self.assertEqual(set(collection.brought_links().values()), {next(s["id"] for s in collection.songs.values() if s["area"] == "library" and s["title"] == "DREAM")},
+                         "so the playlists that stream it count your copy")
 
     def test_with_nothing_to_say_its_genre_it_waits_as_before(self):
         self.brought("Anor - S4VE", ["Anor"], dict(title="S4VE", artists=["Anor"], album="S4VE", released="2025-08-08"), playlists=("Nowhere",))

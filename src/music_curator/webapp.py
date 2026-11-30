@@ -867,8 +867,8 @@ class Collection:
         made = {norm(r["src"]): norm(r["dest"]) for r in self.log_rows if r.get("src") and r.get("dest") and ((r.get("status") or "") == "ok" or (r.get("status") or "").startswith("check"))}
         here = {norm(s["_path"]): s["id"] for s in self.songs.values() if s["area"] == "library"}
         links = {}
-        for track, e in record.items():
-            song = here.get(made.get(norm(e.get("file") or ""), "")) if e.get("state") == "brought" else None
+        for track, e in record.items():  # (the copy written from its download, or the song of yours it turned out to be)
+            song = here.get(made.get(norm(e.get("file") or ""), "") or (norm(e["same_as"]) if isinstance(e.get("same_as"), str) else "")) if e.get("state") == "brought" else None
             if song:
                 links[track] = song
                 said = str(e.get("title") or str(e.get("name") or "").partition(" - ")[2])  # and by its name and length, as a playlist kept without track ids knows it

@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -333,6 +334,7 @@ class Run:
         self.covers, self.writer, self.history, self.library_keys = None, None, {}, {}
         self.comparing, self.fetch_fails, self.said = False, 0, ""
         self.brought, self.list_genres = None, None  # songs Bring to local fetched, and the genres in your Spotify playlists: read when first needed
+        self.last_dup = None  # the song of yours the last write found already there
 
     # ---------------- files ----------------
 
@@ -456,6 +458,7 @@ class Run:
             self.say(f"  added    {name}  ({tags['genre']})")
             return True
         m = re.match(r"skipped: already in library \((.+)\)$", status)
+        self.last_dup = m[1] if m else None  # (for a song brought from Spotify: is it the very recording of the one there?)
         codec = re.match(r"skipped: source is (\w+), not (\w+)", status)
         self.hold(key, f"Already in your library: {os.path.basename(m[1])}" if m else _wrong_name(codec[2], codec[1]) if codec else status, said=said)
         return False
@@ -486,7 +489,11 @@ class Run:
         used, found = lookup(item, self.history, self.library_keys)
         self.looked += 1
         why = judge(used, found)
-        if not said and found.get("status") != "dup" and (why or "Compilation" in (found.get("album_why") or "")):
+        if not said and found.get("status") == "dup":
+            entry = self._brought(item)
+            if entry and self._brought_again(key, item, found, entry) is not None:
+                return True
+        elif not said and (why or "Compilation" in (found.get("album_why") or "")):
             entry = self._brought(item)
             if entry and self._as_brought(key, item, found, why, entry) is not None:
                 return True
@@ -524,7 +531,7 @@ class Run:
         heard = item.get("secs") or 0
         if not details or not any(type(s) in (int, float) and abs(heard - s) <= bring.NEAR_S + 1 for s in (entry.get("secs"), details.get("secs"))):  # not the very file that was brought
             return None
-        tags = bring.official_tags(entry, details)
+        tags = bring.official_tags(entry, details, found)
         if not why and resolve.d.base_title(tags["album"]) == resolve.d.base_title(found.get("album") or ""):  # the compilation is where its upload is from: the record says it all
             return None
         genres, whence = self._genres_for(found, entry)
@@ -535,7 +542,32 @@ class Run:
                   if not why else f"on Discogs: {why.replace(';', ',').rstrip('.')}")  # (the notes' clauses are split at semicolons)
         notes = [f"{AUTO_NOTE}: the official upload of a song brought from Spotify{f' ({made})' if made else ''}, as {reason}",
                  f"genre toss-up: {' / '.join(genres)}" if len(genres) > 1 else "", whence]
-        return self.add(key, item, dict(tags, genre=genres[0]), notes)
+        self.last_dup = None
+        done = self.add(key, item, dict(tags, genre=genres[0]), notes)
+        if not done and self.last_dup:  # a song of that name is in your library: perhaps this very recording
+            self._brought_again(key, item, dict(reasons=[f"already in library: {self.last_dup}"]), entry)
+        return done
+
+    def _brought_again(self, key, item, found, entry):
+        """A song Bring to local fetched that the lookup takes for one already in your library. If they're the very same recording, by their sound, that's noted
+        with its Spotify track, so the playlists that stream it know your copy is that song, and it waits as a copy of yours. None: they sound different, or
+        couldn't be compared, and it waits the usual way, for you to say what it is."""
+        from . import bring, samerec
+        mine = next((m[2] for m in (re.match(r"(probably )?already in library: (.+)$", r) for r in found.get("reasons") or []) if m), "")
+        if not mine or not os.path.isfile(mine):
+            return None
+        try:
+            with tempfile.TemporaryDirectory(prefix="comparing_") as tmp:
+                same, info = samerec.same_recording(item["src"], mine, tmp)
+        except Exception:  # noqa: BLE001  comparing is extra: without it, the song waits as it always did
+            return None
+        if not same:
+            return None
+        if not self.dry:
+            bring.mark_same(self.paths, entry["id"], mine)
+        self.hold(key, f"The same recording as your {os.path.splitext(os.path.basename(mine))[0]} (by their sound), so it isn't added again. "
+                       "Your Spotify playlists that stream it now count your copy.", found)
+        return True
 
     def _genres_for(self, found, entry):
         """The genres a brought song could go under, best first, and where a guess came from: the record Discogs found for it; the genre your library gives its
