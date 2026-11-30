@@ -160,8 +160,9 @@ const listName = (key) => (key.startsWith(OWN) ? (ownList(key) || { name: "A del
 function indexLists() {
   const own = S.meta.own_playlists || [], spotify = S.meta.my_playlists || [];
   S.lists = new Map([...spotify.map((p) => [p.name, p.ids]), ...own.map((p) => [OWN + p.id, p.ids])].map(([key, ids]) => [key, new Map(ids.map((id, i) => [id, i]))]));
-  const whereIs = (lists) => { const m = new Map(); for (const p of lists) for (const id of p.ids) m.set(id, [...(m.get(id) || []), p.name]); return m; };
+  const whereIs = (lists, key = "ids") => { const m = new Map(); for (const p of lists) for (const id of p[key] || []) m.set(id, [...(m.get(id) || []), p.name]); return m; };
   S.inSpotify = whereIs(spotify);
+  S.streamedIn = whereIs(spotify, "streamed"); // the playlists that have a song only as Spotify's own copy: your file isn't in them
   S.inOwn = whereIs(own);
   paintHearts();
   paintRailLists();
@@ -1595,7 +1596,7 @@ const heartClick = (s) => (e) => { e.stopPropagation(); toggleFavourite(s, e.cur
 const favButton = (s) => { const on = isFavourite(s); return el("button", { class: `btn small heart${on ? " on" : ""}`, type: "button", title: heartTitle(on), "aria-pressed": String(on), dataset: { heart: s.id }, onclick: heartClick(s) }, icon("heart", 14), "Favourite"); };
 const listButton = (ids, what) => el("button", { class: "btn small", type: "button", onclick: () => addToList(ids, what) }, icon("plus", 14), "Add to playlist");
 function addToSpotify(s) { // Spotify doesn't let apps add or remove local files, so this only puts the song on your to-do: to drag into a playlist, or to take out of one
-  const names = (S.meta.spotify || {}).playlists || [], on = new Set(S.inSpotify.get(s.id) || []), said = S.decisions[`playlist:${s.key}`], waiting = said && said.action === "add" ? lines(said.note) : [], gone = S.decisions[`unlist:${s.key}`], leaving = gone && gone.action === "remove" ? lines(gone.note) : [];
+  const names = (S.meta.spotify || {}).playlists || [], on = new Set(S.inSpotify.get(s.id) || []), streamed = new Set((S.streamedIn && S.streamedIn.get(s.id)) || []), said = S.decisions[`playlist:${s.key}`], waiting = said && said.action === "add" ? lines(said.note) : [], gone = S.decisions[`unlist:${s.key}`], leaving = gone && gone.action === "remove" ? lines(gone.note) : [];
   modal(`Add ${songName(s) || s.file} to a Spotify playlist`, (box) => {
     const find = el("input", { type: "text", placeholder: "Find a playlist", "aria-label": "Find a playlist", spellcheck: "false", autocomplete: "off" }), list = el("div", { class: "modal-list" });
     const done = (words) => { box.close(); toast(words); };
@@ -1603,7 +1604,7 @@ function addToSpotify(s) { // Spotify doesn't let apps add or remove local files
       const out = leaving.includes(n), there = on.has(n) && !out, queued = waiting.includes(n);
       const add = el("button", { class: "modal-row", type: "button", disabled: there || queued || out, onclick: async () => {
         if (await decide(s, "playlist", "add", { note: [...waiting, n].join("\n") })) done(`It's on your Spotify to-do, for you to drag into ${n}.`);
-      } }, el("span", {}, n), there ? el("em", {}, "already on it") : queued ? el("em", {}, "on your to-do") : out ? el("em", {}, "to take out") : null);
+      } }, el("span", {}, n), there ? el("em", { title: streamed.has(n) ? "Adding your file too would put the song in it twice" : null }, streamed.has(n) ? "Spotify's own copy is in it" : "already on it") : queued ? el("em", {}, "on your to-do") : out ? el("em", {}, "to take out") : null);
       const other = queued ? el("button", { class: "btn small", type: "button", title: `Take it off your to-do, so it doesn't go into ${n}`, onclick: async () => { const rest = waiting.filter((x) => x !== n); if (await decide(s, "playlist", rest.length ? "add" : null, { note: rest.join("\n") })) done(`It won't go into ${n}.`); } }, "Never mind")
         : out ? el("button", { class: "btn small", type: "button", title: `Leave it in ${n} after all`, onclick: async () => { const rest = leaving.filter((x) => x !== n); if (await decide(s, "unlist", rest.length ? "remove" : null, { note: rest.join("\n") })) done(`It stays in ${n}.`); } }, "Keep it")
         : there ? el("button", { class: "btn small", type: "button", title: `Put it on your to-do, to take out of ${n}`, onclick: async () => { if (await decide(s, "unlist", "remove", { note: [...leaving, n].join("\n") })) done(`It's on your Spotify to-do, for you to take out of ${n}.`); } }, icon("minus", 14), "Take out")

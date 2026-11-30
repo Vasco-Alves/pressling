@@ -397,6 +397,45 @@ class FromThePage(WithPlaylists):
         self.assertFalse(bring.settled(self.record().get("abcdefghij0")), "it's brought next time")
 
 
+class SpotifysOwnCopy(WithPlaylists):
+    """A song brought from Spotify is that very track, whatever it's called in your library: its playlists play it, the Add to Spotify box says Spotify's own copy
+    is in them already, and Check Spotify and Send to Spotify count it as there. Adding your file as well would put the song in twice."""
+
+    def setUp(self):
+        super().setUp()
+        self.download = write_mp3(os.path.join(self.inbox, "Kai Tracid - Life Is Too Short.mp3"), title="", artist="")
+        mine = self.song("Hard Trance", name="Kai Tracid - Too Short (Remastered)", notes="")  # what the record calls it
+        self.rows[-1]["src"] = self.download  # written from the download Bring to local fetched
+        self.save_log()
+        bring._write_record(self.paths, {"abcdefghij0": dict(state="brought", name="Kai Tracid - Life Is Too Short", file=self.download, url="https://www.youtube.com/watch?v=abcdefghij0",
+                                                             artists=["Kai Tracid"], title="Life Is Too Short", secs=461, playlists=[RAVE, "Old School"], at="2026-11-30")})
+        self.collection.refresh()
+        self.sid = next(s["id"] for s in self.collection.songs.values() if webapp.norm(s["_path"]) == webapp.norm(mine))
+
+    def played(self, links=None):
+        return {p["name"]: p for p in spotify.playable(self.collection.songs.values(), spotify._read_cache(self.paths), self.collection.brought_links() if links is None else links)}
+
+    def test_its_playlists_play_it_whatever_its_called(self):
+        self.assertEqual(set(self.collection.brought_links().values()), {self.sid})
+        lists = self.played()
+        self.assertIn(self.sid, lists[RAVE]["ids"])
+        self.assertIn(self.sid, lists["Old School"]["ids"], "a playlist kept without track ids knows it by its name and length")
+        self.assertNotIn(self.sid, self.played(links={}).get(RAVE, {}).get("ids", []), "by its name alone it isn't the same song")
+
+    def test_the_page_knows_its_spotifys_own_copy_that_is_there(self):
+        rave = next(p for p in self.collection.snapshot()["meta"]["my_playlists"] if p["name"] == RAVE)
+        self.assertIn(self.sid, rave["streamed"], "the Add to Spotify box says so, and adding your file is greyed out")
+        have = next(s["id"] for s in self.collection.songs.values() if s["title"] == "Have It")
+        self.assertIn(have, rave["ids"])
+        self.assertNotIn(have, rave["streamed"], "the playlist has your file itself as well, as a local entry")
+
+    def test_check_and_send_to_spotify_count_it_as_in_the_playlist(self):
+        entries = json.load(open(spotify.cache_path(self.paths), encoding="utf-8"))["id0"]["entries"]
+        song = self.collection.songs[self.sid]
+        self.assertTrue(spotify._has(spotify._in_playlist(entries), spotify._names_on_spotify(self.collection, song, links=self.collection.brought_links())))
+        self.assertFalse(spotify._has(spotify._in_playlist(entries), spotify._names_on_spotify(self.collection, song)), "by its name it isn't there")
+
+
 class WhatsKeptForCurate(unittest.TestCase):
     def test_the_tags_an_official_upload_gives(self):
         entry = dict(url="https://www.youtube.com/watch?v=AAAAAAAAAAA", artists=["Lightforce", "KSN"], title="Join Me - Schranz Rework")

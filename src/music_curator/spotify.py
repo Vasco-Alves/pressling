@@ -180,11 +180,19 @@ def _any_version(artist, title, streamed=False):
     return suggest.track_key("" if artist == "Unknown Artist" else artist, title)
 
 
+def _track_ids(entry):
+    """What Bring to local knows a streamed entry by: its Spotify track, and its name and length (how a song brought from a playlist kept without track ids is known)."""
+    from . import bring  # (it needs this module loaded first)
+    return {i for i in (bring.song_id(entry), bring.song_id(dict(entry, uri=None)) if isinstance(entry, dict) and entry.get("uri") else None) if i}
+
+
 def _in_playlist(entries):
     """What's in a playlist: the names of its local entries; the lengths of its streamed ones by name (0 where Spotify gave none); each song in it whatever the
-    version, with the name it has there; and the lengths of the streamed ones by song, whatever the version."""
-    local, streamed, versions, lengths = set(), {}, {}, {}
+    version, with the name it has there; the lengths of the streamed ones by song, whatever the version; and the streamed tracks themselves."""
+    local, streamed, versions, lengths, tracks = set(), {}, {}, {}, set()
     for e in (x for x in entries if isinstance(x, dict)):
+        if not e.get("local"):
+            tracks |= _track_ids(e)
         key, secs = _entry_name(e)
         if not any(key):
             continue
@@ -198,13 +206,15 @@ def _in_playlist(entries):
             lengths.setdefault(version, []).append(secs)
         if not version.endswith("|"):  # with no title left there's nothing to tell songs apart by
             versions.setdefault(version, dict(name=name, secs=0 if mine else secs, same=key))
-    return dict(local=local, streamed=streamed, versions=versions, lengths=lengths)
+    return dict(local=local, streamed=streamed, versions=versions, lengths=lengths, tracks=tracks)
 
 
 def _has(there, song):
     """Is this song in the playlist? The rule the page plays by: a local entry is the file of that name, and a streamed one also has to be about as long,
-    since the same name at another length is another cut. `song` is what _names_on_spotify gives."""
-    return any(name in there["local"] or any(secs and song["secs"] and abs(song["secs"] - secs) <= MAY_BE_GAP_S for secs in there["streamed"].get(name, ())) for name in song["names"])
+    since the same name at another length is another cut. A song brought from Spotify is also there when the very track it was brought from is.
+    `song` is what _names_on_spotify gives."""
+    return bool(song.get("tracks", set()) & there.get("tracks", set())) or \
+        any(name in there["local"] or any(secs and song["secs"] and abs(song["secs"] - secs) <= MAY_BE_GAP_S for secs in there["streamed"].get(name, ())) for name in song["names"])
 
 
 def _other_version(there, song):
@@ -220,31 +230,38 @@ def _may_still_be(there, song):
     return any(close(secs) for v in song["versions"] for secs in there["lengths"].get(v, ())) or any(not secs or not song["secs"] for name in song["names"] for secs in there["streamed"].get(name, ()))
 
 
-def playable(songs, cache):
-    """Your playlists as far as the app can play them: [{name, total, ids}], in the playlist's order. A local entry is the file of that name. A streamed one counts only
-    if you also have it as a file of about the same length. A second copy of a song is played once and counted once.
+def playable(songs, cache, brought=None):
+    """Your playlists as far as the app can play them: [{name, total, ids, streamed}], in the playlist's order. A local entry is the file of that name. A streamed one counts
+    only if you also have it as a file of about the same length, or the song in your library was brought from that very track (`brought`: {track: song id}, from
+    Collection.brought_links), whatever it's called there. A second copy of a song is played once and counted once. `streamed` are the songs the playlist only has as
+    Spotify's own copy, with no local entry for your file.
     `total` is the songs you can listen to, here or on Spotify, so a local entry with no file behind it isn't one: Spotify can't play that either."""
-    index, out = {}, []
+    index, out, by_id, brought = {}, [], {}, brought or {}
     for s in songs:
         key = ("", _plain(os.path.splitext(s["file"])[0])) if s.get("_tagless") else (_plain(s["artist"]), _plain(s["title"]))
         index.setdefault(key, []).append(s)
+        by_id[s["id"]] = s
     for playlist in cache.values():
         entries = playlist.get("entries") if isinstance(playlist, dict) else None
         if not isinstance(entries, list) or not isinstance(playlist.get("name"), str) or not playlist["name"]:  # saved before names were kept: the next Check Spotify adds them
             continue
-        ids, seen, streamed = [], set(), set()
+        ids, seen, streamed, as_local = [], set(), set(), set()
         for e in (x for x in entries if isinstance(x, dict)):
             key, secs = _entry_name(e)
             found = index.get(key, [])
             near = found if e.get("local") else [s for s in found if secs and s["secs"] and abs(s["secs"] - secs) <= MAY_BE_GAP_S]
+            if not near and not e.get("local") and brought:  # a song brought from Spotify is that very track, whatever it's called in your library
+                near = [by_id[brought[t]] for t in sorted(_track_ids(e)) if brought.get(t) in by_id][:1]
             song = min(near, key=lambda s: (s["area"] != "library", abs((s["secs"] or 0) - secs)), default=None)
+            if song and e.get("local"):
+                as_local.add(song["id"])
             if song and song["id"] not in seen:
                 seen.add(song["id"])
                 ids.append(song["id"])
             elif not song and not e.get("local") and any(key):
                 streamed.add(key)
         if ids:
-            out.append(dict(name=playlist["name"], total=len(ids) + len(streamed), ids=ids))
+            out.append(dict(name=playlist["name"], total=len(ids) + len(streamed), ids=ids, streamed=[i for i in ids if i not in as_local]))
     return sorted(out, key=lambda p: p["name"].casefold())
 
 
@@ -558,8 +575,9 @@ def _own_name(song):
     return ("", _plain(os.path.splitext(song["file"])[0])) if song.get("_tagless") else (_plain(song["artist"]), _plain(song["title"]))
 
 
-def _names_on_spotify(collection, song, noted="", everyone=None):
-    """How a playlist may list this song: its names in full, its length, and the song whatever the version.
+def _names_on_spotify(collection, song, noted="", everyone=None, links=None):
+    """How a playlist may list this song: its names in full, its length, the song whatever the version, and the Spotify tracks it was brought from (`links`:
+    {track: song id}, from Collection.brought_links).
     Spotify shows a file under the tags it had when it last read it. So the name the song was downloaded under counts too, and so does `noted`: the name it had when
     it went on the to-do ("Artist - Title"). An older name stops counting once another of your files goes by it (`everyone` counts today's names): that entry is the other file's."""
     row = collection._log_row(song["_path"], song["_rel"]) or {}
@@ -575,7 +593,7 @@ def _names_on_spotify(collection, song, noted="", everyone=None):
             names.add(name)
             if artist:  # a video's title filed under nobody is too little to tell songs apart by
                 versions.add(_any_version(artist, title))
-    return dict(names=names, secs=song["secs"] or 0, versions={v for v in versions if not v.endswith("|")})
+    return dict(names=names, secs=song["secs"] or 0, versions={v for v in versions if not v.endswith("|")}, tracks={t for t, sid in (links or {}).items() if sid == song["id"]})
 
 
 def check(client, collection):
@@ -590,7 +608,8 @@ def check(client, collection):
     wanted = sorted({n for d in [*answers.values(), *takeouts.values()] for n in _lines(d)})
 
     everyone = collections.Counter(_own_name(s) for s in collection.songs.values() if not s.get("done"))  # (not a download that's in the library by now: that is the song itself under its old name, not another one)
-    who = {key: _names_on_spotify(collection, songs[d["file"]], d.get("song"), everyone) for key, d in {**answers, **takeouts}.items()}
+    links = collection.brought_links()
+    who = {key: _names_on_spotify(collection, songs[d["file"]], d.get("song"), everyone, links) for key, d in {**answers, **takeouts}.items()}
 
     present, read, stopped, unknown, mine = {}, {}, "", [], {}
     cache = _read_cache(collection.paths)
@@ -856,10 +875,12 @@ def send_playlist(client, collection, list_id):
         if not client.access:  # the bigger permission wasn't given: the next check asks only to read
             client.scope = SCOPES
     everyone = collections.Counter(_own_name(s) for s in collection.songs.values() if not s.get("done"))  # (not a download that's in the library by now: that is the song itself under its old name, not another one)
+    links = collection.brought_links()
 
     def settled(song):
-        """In the playlist already. Or you marked it Added there with another version in it, which may be the one you meant: sending the playlist again doesn't undo that."""
-        me, answer = _names_on_spotify(collection, song, "", everyone), collection.decisions.get(f"playlist:{song['key']}") or {}
+        """In the playlist already (Spotify's own copy of a song brought from it counts). Or you marked it Added there with another version in it, which may be
+        the one you meant: sending the playlist again doesn't undo that."""
+        me, answer = _names_on_spotify(collection, song, "", everyone, links), collection.decisions.get(f"playlist:{song['key']}") or {}
         return _has(there, me) or (answer.get("action") == "added" and name in _lines(answer) and bool(_other_version(there, me)))
 
     waiting, now = [s for s in songs if not settled(s)], datetime.datetime.now().isoformat(timespec="seconds")  # another version in it isn't this song: it still waits

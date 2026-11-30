@@ -561,7 +561,7 @@ class Run:
                 collection.refresh()
                 songs = list(collection.songs.values())
                 by_id = {s["id"]: s for s in songs}
-                for playlist in spotify.playable(songs, cache):
+                for playlist in spotify.playable(songs, cache, collection.brought_links()):
                     counts = collections.Counter(by_id[i]["genre"] for i in playlist["ids"] if by_id[i]["area"] == "library" and by_id[i]["genre"])
                     self.list_genres[playlist["name"]] = [g for g, _ in counts.most_common(3)]
         return self.list_genres

@@ -102,7 +102,7 @@ def save_playlists(server, value):
     collection, folder = server.collection, checked["path"]
     with collection.lock:
         collection.refresh()
-        lists = [(p["name"], [collection.songs[i] for i in p["ids"]]) for p in [*own_playlists.listed(collection), *spotify.playable(collection.songs.values(), collection.saved_lists)] if p["ids"]]
+        lists = [(p["name"], [collection.songs[i] for i in p["ids"]]) for p in [*own_playlists.listed(collection), *spotify.playable(collection.songs.values(), collection.saved_lists, collection.brought_links())] if p["ids"]]
     if not lists:
         return dict(error="There are no playlists to save yet.")
     saved, left, taken = 0, [], set()
