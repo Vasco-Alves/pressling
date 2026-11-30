@@ -11,6 +11,7 @@ weigh: a video can be mislabelled, so nothing goes in because of it.
 
 Game and film music never goes in by itself either: Curate leaves a card on To check saying how it would go in, for you to pick (games.py).
 """
+import collections
 import datetime
 import hashlib
 import http.client
@@ -286,6 +287,9 @@ def lookup(item, history, library_keys):
 def fetch_cover(url, folder):
     """Save a record's cover (or a game's, from its Wikipedia page) and return the file, or "" if there isn't a usable one: no cover beats a broken one."""
     host = urllib.parse.urlsplit(url or "").hostname or ""
+    if host == "i.ytimg.com":  # a song brought from Spotify: the art of its official upload
+        from . import bring
+        return bring.upload_art(url, folder)
     wikimedia = host == "upload.wikimedia.org"
     if host != "discogs.com" and not host.endswith(".discogs.com") and not wikimedia:
         return ""
@@ -328,6 +332,7 @@ class Run:
         self.looked, self.stopped = 0, False
         self.covers, self.writer, self.history, self.library_keys = None, None, {}, {}
         self.comparing, self.fetch_fails, self.said = False, 0, ""
+        self.brought, self.list_genres = None, None  # songs Bring to local fetched, and the genres in your Spotify playlists: read when first needed
 
     # ---------------- files ----------------
 
@@ -481,6 +486,10 @@ class Run:
         used, found = lookup(item, self.history, self.library_keys)
         self.looked += 1
         why = judge(used, found)
+        if not said and found.get("status") != "dup" and (why or "Compilation" in (found.get("album_why") or "")):
+            entry = self._brought(item)
+            if entry and self._as_brought(key, item, found, why, entry) is not None:
+                return True
         if why:
             self.hold(key, f'You said "{said}". {why}' if said else why, found, said=said, audio=self._compare(key, used, found))
             return True
@@ -493,6 +502,69 @@ class Run:
                 self.history.setdefault(resolve.norm(found["artist"]), found["genre"])  # a genre nobody has judged doesn't decide the next song's
             return True
         return not said or (self.songs.get(key) or {}).get("said") == said  # Stop was pressed before it could go in: your answer stays for the next run
+
+    # ---------------- songs brought from Spotify ----------------
+
+    def _brought(self, item):
+        """What Bring to local kept about the song it fetched into this file, or None if it didn't fetch it."""
+        if self.brought is None:
+            from . import bring
+            self.brought = bring.index(self.paths)
+        return self.brought.get(webapp.norm(item["src"]))
+
+    def _as_brought(self, key, item, found, why, entry):
+        """A song Bring to local fetched that Discogs can't settle, or has only on a compilation: it goes in as its official upload has it, the release Spotify streams.
+        It's credited as on Spotify; its genre is the record's, or the one your library gives its artist, or else one of those in the playlists it came from, to choose
+        between on the page. True or False as add() answers; None when there's nothing to go by, and it's dealt with the usual way."""
+        from . import bring
+        try:
+            details = bring.official_details(entry)
+        except bring.Unreachable:
+            return None
+        heard = item.get("secs") or 0
+        if not details or not any(type(s) in (int, float) and abs(heard - s) <= bring.NEAR_S + 1 for s in (entry.get("secs"), details.get("secs"))):  # not the very file that was brought
+            return None
+        tags = bring.official_tags(entry, details)
+        if not why and resolve.d.base_title(tags["album"]) == resolve.d.base_title(found.get("album") or ""):  # the compilation is where its upload is from: the record says it all
+            return None
+        genres, whence = self._genres_for(found, entry)
+        if not genres or not tags["artist"] or not tags["title"]:
+            return None
+        made = ", ".join(x for x in (details.get("label") or "", f"released {details['released']}" if details.get("released") else "") if x)
+        reason = ("Discogs doesn't have it" if found.get("status") == "notfound" else f"Discogs has it only on a compilation, {found.get('release_title') or found.get('album')}"
+                  if not why else f"on Discogs: {why.replace(';', ',').rstrip('.')}")  # (the notes' clauses are split at semicolons)
+        notes = [f"{AUTO_NOTE}: the official upload of a song brought from Spotify{f' ({made})' if made else ''}, as {reason}",
+                 f"genre toss-up: {' / '.join(genres)}" if len(genres) > 1 else "", whence]
+        return self.add(key, item, dict(tags, genre=genres[0]), notes)
+
+    def _genres_for(self, found, entry):
+        """The genres a brought song could go under, best first, and where a guess came from: the record Discogs found for it; the genre your library gives its
+        artists; or else the commonest in the Spotify playlists it was brought from."""
+        from . import bring
+        record = list(found.get("genre_options") or []) or ([found["genre"]] if found.get("genre") else [])
+        mine = [g for g in (self.history.get(resolve.norm(a)) for a in bring.credit_of(entry)) if g]
+        options = list(dict.fromkeys(record + mine))
+        if options:
+            return options[:4], ""
+        names = [n for n in entry.get("playlists") or [] if isinstance(n, str)]
+        lists = self._list_genres()
+        options = list(dict.fromkeys(g for n in names for g in lists.get(n, [])))[:3]
+        return options, (f"the genre is a guess from the playlist it came from ({', '.join(names)})" if options else "")
+
+    def _list_genres(self):
+        """The genres of your songs in each of your Spotify playlists, commonest first: {playlist: [genre, ...]}. Read once a run, and only when needed."""
+        if self.list_genres is None:
+            from . import spotify
+            self.list_genres, cache = {}, spotify._read_cache(self.paths) or {}
+            if cache:
+                collection = webapp.Collection(self.paths)
+                collection.refresh()
+                songs = list(collection.songs.values())
+                by_id = {s["id"]: s for s in songs}
+                for playlist in spotify.playable(songs, cache):
+                    counts = collections.Counter(by_id[i]["genre"] for i in playlist["ids"] if by_id[i]["area"] == "library" and by_id[i]["genre"])
+                    self.list_genres[playlist["name"]] = [g for g, _ in counts.most_common(3)]
+        return self.list_genres
 
     def one(self, item):
         key = key_of(item)
@@ -539,6 +611,8 @@ class Run:
         if "back" in item:
             self._taken_back(key, item)
             return
+        if item["cat"] not in ("candidate", "ost") and self._brought(item):  # a song brought from Spotify is a song, whatever its name sounds like
+            item = dict(item, cat="candidate")
         if item["cat"] == "ost":
             self._game(key, item)
             return

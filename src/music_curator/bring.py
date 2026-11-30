@@ -6,8 +6,8 @@ your downloads or your Review folder) has its name and about its length, or is t
 Each song is looked for on YouTube as its official upload: the copy YouTube makes from what the song's distributor delivers, the same files Spotify gets (a
 "- Topic" channel, with "Provided to YouTube by" in its description). It has to name the song, its artist and its version, and last as long as Spotify's to within
 a few seconds. Nothing else is taken: no fan upload, no video edit, no sped-up or slowed copy. It's fetched the way you chose in Settings, under Better copies, into
-your first downloads folder as "Artist - Title (Version)". From there Curate looks it up like any download: only what the evidence settles goes into your library,
-and the rest waits on To check. Nothing changes on Spotify.
+your first downloads folder as "Artist - Title (Version)", and what the upload says about its release is kept with it. From there Curate looks it up like any download;
+when Discogs can't settle it, or has it only on a compilation, Curate goes by the upload instead (see curate.Run._as_brought). Nothing changes on Spotify.
 
 What's been brought is remembered by its Spotify track, so a song is never fetched twice, whatever became of it. A song with no official upload is looked for again
 after a month. One song at a time; Stop (or closing the app) finishes the song in hand.
@@ -17,10 +17,12 @@ import hashlib
 import os
 import re
 import shutil
+import subprocess
 import threading
-import time
+import urllib.error
+import urllib.request
 
-from . import curate, keys, other_sources, samerec, spotify, swap, tagwriter, webapp
+from . import curate, folders, keys, other_sources, samerec, spotify, swap, tagwriter, webapp
 
 NEAR_S = 3  # an official upload this close to Spotify's length is the same release: both are made from the files its distributor delivers
 LOOK_AGAIN_DAYS = 30  # a song with no official upload yet is looked for again after this long: uploads keep coming
@@ -264,7 +266,7 @@ def _looked_at(yt, vid, song):
     secs, line = info.get("duration"), other_sources.topic_line(str(info.get("description") or ""))
     if type(secs) not in (int, float) or abs(secs - song["secs"]) > NEAR_S or not line or not same_song(line, song, secs - song["secs"]):
         return None, bool(line)
-    return dict(url=f"https://www.youtube.com/watch?v={vid}", title=line["title"], artist=" & ".join(line["artists"]), secs=secs, label=line["label"]), True
+    return dict(url=f"https://www.youtube.com/watch?v={vid}", artist=" & ".join(line["artists"]), secs=secs, **line), True
 
 
 def upload_for(song, yt=None):
@@ -305,12 +307,98 @@ def upload_for(song, yt=None):
     return None, ("YouTube's official uploads of that name are another version or another length." if official else "YouTube has no official upload of it.")
 
 
+def as_title(name):
+    """A title with its version in brackets, the way your library writes one: Spotify's "Song - X Remix" is "Song (X Remix)"."""
+    name = name or ""
+    m = spotify.VERSION_TAIL.search(name)
+    return f"{name[:m.start()].rstrip()} ({name[m.start():].strip(' -')})" if m else name
+
+
 def file_name(song):
-    """What it's called in your downloads, the way Curate reads names best: "Artist & Other - Title (Version)" ("Song - X Remix" is how Spotify writes a version)."""
-    title, m = song["name"], spotify.VERSION_TAIL.search(song["name"])
-    if m:
-        title = f"{title[:m.start()].rstrip()} ({title[m.start():].strip(' -')})"
-    return tagwriter.safe_filename(song_name(dict(song, name=title)))[:LONGEST_NAME].rstrip(". ")
+    """What it's called in your downloads, the way Curate reads names best: "Artist & Other - Title (Version)"."""
+    return tagwriter.safe_filename(song_name(dict(song, name=as_title(song["name"]))))[:LONGEST_NAME].rstrip(". ")
+
+
+# ---------------- for Curate ----------------
+
+def index(paths):
+    """The songs brought before, by the file each went into (its path as the app compares paths): {path: its entry, with its id}."""
+    return {webapp.norm(e["file"]): dict(e, id=sid) for sid, e in (read_record(paths) or {}).items() if e.get("state") == "brought" and e.get("file")}
+
+
+def credit_of(entry):
+    """Who Spotify credits for a song brought before: the artists kept with it, or for one brought by 0.1.18, as read off the name it was brought under."""
+    artists = entry.get("artists")
+    if isinstance(artists, list) and any(isinstance(a, str) and a.strip() for a in artists):
+        return [a.strip() for a in artists if isinstance(a, str) and a.strip()]
+    who, dash, _ = str(entry.get("name") or "").partition(" - ")
+    return [a.strip() for a in who.split(" & ") if a.strip()] if dash else []
+
+
+def official_details(entry, yt=None):
+    """What a brought song's official upload says about its release: {title, artists, album, released, year, label, secs}. Kept from when it was brought, or for one
+    brought by 0.1.18 asked of YouTube now. None if the upload doesn't read as an official one. Raises Unreachable when YouTube can't be asked."""
+    kept = entry.get("upload")
+    if isinstance(kept, dict) and kept.get("title"):
+        return kept
+    if not WATCH.fullmatch(str(entry.get("url") or "")):
+        return None
+    info = (yt or other_sources.yt)("info", entry["url"][-11:])
+    if not isinstance(info, dict) or info.get("error"):
+        raise Unreachable(_trouble(info))
+    line = other_sources.topic_line(str(info.get("description") or ""))
+    return dict(line, secs=info.get("duration")) if line else None
+
+
+def official_tags(entry, details):
+    """The tags a brought song goes in with when its official upload is what there is to go by: credited as on Spotify, titled as its release has it, the release's
+    album unless it's a single (named after the song), and the year it came out. The link is the upload, and the cover its art."""
+    title = as_title(details.get("title") or entry.get("title") or "")
+    album = str(details.get("album") or "")
+    if not album or _version(album)[0] == _version(title)[0]:
+        album = ""
+    released = str(details.get("released") or "")
+    year = released[:4] if re.match(r"(?:19|20)\d\d", released) else str(details.get("year") or "")
+    spelled = {keys.plain(a): a for a in details.get("artists") or [] if isinstance(a, str) and a.strip()}  # Spotify's credit, each name as the release spells it: "GIGI D'AGOSTINO" is Gigi D'Agostino
+    credit = [spelled.get(keys.plain(a), a) for a in credit_of(entry)] or list(spelled.values())
+    return dict(artist=" & ".join(credit), title=title, album=album, year=year, discogs=entry["url"], cover_url=f"https://i.ytimg.com/vi/{entry['url'][-11:]}/maxresdefault.jpg")
+
+
+ART = re.compile(r"https://i\.ytimg\.com/vi/([A-Za-z0-9_-]{11})/maxresdefault\.jpg")
+
+
+def upload_art(url, folder):
+    """The release's own art from its official upload, as a JPEG file in `folder`: YouTube shows it as a square in the middle of the video's frame.
+    "" if there's none to be had: no cover beats a broken one."""
+    m = ART.fullmatch(url or "")
+    if not m:
+        return ""
+    path = os.path.join(folder, f"upload_{m[1]}.jpg")
+    if os.path.isfile(path):
+        return path
+    frame = os.path.join(folder, f"upload_{m[1]}.frame.jpg")
+    try:
+        with urllib.request.urlopen(url, timeout=30) as answer:
+            data = answer.read()
+        if data[:3] != b"\xff\xd8\xff":
+            return ""
+        with open(frame, "wb") as f:
+            f.write(data)
+        size = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", frame],
+                              capture_output=True, text=True, creationflags=folders.NO_WINDOW).stdout.strip()
+        width, height = (int(x) for x in size.split(",")[:2])
+        side = min(width, height)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", frame, "-vf", f"crop={side}:{side}:{(width - side) // 2}:{(height - side) // 2}", "-q:v", "2", path],
+                       capture_output=True, creationflags=folders.NO_WINDOW)
+        with open(path, "rb") as f:
+            return path if f.read(3) == b"\xff\xd8\xff" else ""
+    except (OSError, ValueError, urllib.error.URLError):
+        return ""
+    finally:
+        try:
+            os.remove(frame)
+        except OSError:
+            pass
 
 
 # ---------------- fetching ----------------
@@ -402,7 +490,8 @@ def bring(paths, songs, how, command, stopping=None, progress=None, find=None, f
                 out["failed"].append(name)
             else:
                 fails = 0
-                record[song["id"]] = dict(about, state="brought", file=dest, url=upload["url"])
+                kept = {k: upload.get(k) for k in ("title", "artists", "album", "released", "year", "label", "secs")}  # what the release says about itself, for Curate
+                record[song["id"]] = dict(about, state="brought", file=dest, url=upload["url"], artists=song["artists"], title=song["name"], upload=kept)
                 out["brought"].append(name)
         if not _write_record(paths, record):
             out["said"] = "What was brought couldn't be noted down just now, so it stopped there. Try again in a moment."

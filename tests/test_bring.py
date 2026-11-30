@@ -14,9 +14,10 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import _no_real_settings  # noqa: E402,E702,F401  first of all: keeps the tests away from your own settings, music and token
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
-from music_curator import bring, cli, spotify, swap, webapp  # noqa: E402
+from music_curator import bring, cli, curate, library, spotify, swap, webapp  # noqa: E402
 from test_apply import Base  # noqa: E402
-from test_webapp import write_mp3  # noqa: E402
+from test_curate import KEY, LENGTH, WithDiscogs  # noqa: E402
+from test_webapp import JPEG, write_mp3  # noqa: E402
 
 RAVE = "💊 Rave Master Mix 💊"
 
@@ -225,6 +226,7 @@ class Bringing(WithPlaylists):
         kept = self.record()["abcdefghij0"]
         self.assertEqual((kept["state"], kept["file"]), ("brought", os.path.join(self.inbox, "Kai Tracid - Life Is Too Short.mp3")))
         self.assertEqual(kept["playlists"], [RAVE, "Old School"])
+        self.assertEqual((kept["artists"], kept["title"], kept["upload"]["title"]), (["Kai Tracid"], "Life Is Too Short", "Life Is Too Short"), "what Curate needs, if Discogs can't settle it")
 
     def test_a_song_is_never_fetched_twice(self):
         self.bring()
@@ -393,6 +395,151 @@ class FromThePage(WithPlaylists):
         self.assertFalse(self.wait()["running"])
         self.assertEqual(os.listdir(self.inbox), [], "nothing half done")
         self.assertFalse(bring.settled(self.record().get("abcdefghij0")), "it's brought next time")
+
+
+class WhatsKeptForCurate(unittest.TestCase):
+    def test_the_tags_an_official_upload_gives(self):
+        entry = dict(url="https://www.youtube.com/watch?v=AAAAAAAAAAA", artists=["Lightforce", "KSN"], title="Join Me - Schranz Rework")
+        tags = bring.official_tags(entry, dict(title="Join Me (Schranz Rework)", artists=["Lightforce"], album="Join Me", released="2025-08-08", year="2000"))
+        self.assertEqual((tags["artist"], tags["title"], tags["album"], tags["year"]), ("Lightforce & KSN", "Join Me (Schranz Rework)", "", "2025"),
+                         "credited as on Spotify; a single named after the song has no album; the year it came out, not the year of the song it reworks")
+        self.assertEqual((tags["discogs"], tags["cover_url"]), (entry["url"], "https://i.ytimg.com/vi/AAAAAAAAAAA/maxresdefault.jpg"))
+        tags = bring.official_tags(dict(entry, artists=None, name="DJ X & Y - Song"), dict(title="Song - Radio Edit", album="The Album", year="2019"))
+        self.assertEqual((tags["artist"], tags["title"], tags["album"], tags["year"]), ("DJ X & Y", "Song (Radio Edit)", "The Album", "2019"))
+        tags = bring.official_tags(dict(entry, artists=["GIGI D'AGOSTINO"]), dict(title="L'amour Toujours (Tanzen Vision Rmx)", artists=["Gigi D'Agostino"], album="Tecno Fes"))
+        self.assertEqual(tags["artist"], "Gigi D'Agostino", "Spotify's credit, spelled as the release spells it")
+
+    def test_one_brought_by_0_1_18_has_its_upload_read_again(self):
+        yt = FakeYouTube(uploads={"AAAAAAAAAAA": (461, official("Life Is Too Short", "Kai Tracid"))})
+        details = bring.official_details(dict(url="https://www.youtube.com/watch?v=AAAAAAAAAAA"), yt)
+        self.assertEqual((details["title"], details["released"], details["secs"]), ("Life Is Too Short", "1999-01-01", 461))
+        with self.assertRaises(bring.Unreachable):
+            bring.official_details(dict(url="https://www.youtube.com/watch?v=AAAAAAAAAAA"), FakeYouTube(down={"info"}))
+
+    def test_the_cover_is_the_art_in_the_middle_of_the_uploads_frame(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            frame = os.path.join(folder, "frame.jpg")
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=1280x720", "-frames:v", "1", frame], check=True)
+            with open(frame, "rb") as f:
+                data = f.read()
+            answer = mock.MagicMock()
+            answer.__enter__.return_value.read.return_value = data
+            with mock.patch("urllib.request.urlopen", return_value=answer):
+                cover = bring.upload_art("https://i.ytimg.com/vi/AAAAAAAAAAA/maxresdefault.jpg", folder)
+            size = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", cover], capture_output=True, text=True).stdout.strip()
+            self.assertEqual(size, "720,720")
+            self.assertEqual(bring.upload_art("https://example.com/x.jpg", folder), "", "only YouTube's own pictures")
+
+
+class CuratingWhatWasBrought(WithDiscogs):
+    """Curate and a song Bring to local fetched: Discogs first, as for any download; when Discogs can't settle it, or has it only on a compilation, the official upload's
+    own details, credited as on Spotify, with a genre to choose."""
+
+    def setUp(self):
+        super().setUp()
+        self.paths = webapp.app_paths()
+        self.cover = os.path.join(self.root, "art.jpg")
+        with open(self.cover, "wb") as f:
+            f.write(JPEG)
+        patcher = mock.patch.object(bring, "upload_art", lambda url, folder: self.cover)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.dream = self.song("Jumpstyle", name="RomancePlanet - DREAM", notes="")  # in the library, and in the playlist on Spotify
+
+    def playlist(self, *entries):
+        with open(spotify.cache_path(self.paths), "w", encoding="utf-8") as f:
+            json.dump({"id0": dict(snapshot="v1", name="Euphoric Rave", entries=list(entries))}, f)
+
+    def brought(self, name, artists, upload, playlists=("Euphoric Rave",)):
+        path = self.file(name)
+        secs = round(library.read_song(path)["secs"])
+        record = bring.read_record(self.paths) or {}
+        record[f"song{len(record):07d}"] = dict(state="brought", name=" & ".join(artists) + " - " + name.split(" - ", 1)[1], file=path, url="https://www.youtube.com/watch?v=AAAAAAAAAAA",
+                                               artists=list(artists), title=name.split(" - ", 1)[1], secs=secs, playlists=list(playlists), at="2026-11-30", upload=dict(upload, secs=secs))
+        bring._write_record(self.paths, record)
+        return path
+
+    def written(self, rel):
+        return library.read_song(os.path.join(self.lib, *rel.split("/")))
+
+    def test_a_song_discogs_doesnt_have_goes_in_as_its_official_upload(self):
+        dream = library.read_song(self.dream)
+        self.playlist(entry("DREAM", ["RomancePlanet"], round(dream["secs"])))
+        self.brought("enable secret - make u stay", ["enable secret"], dict(title="make u stay", artists=["enable secret"], album="under.net compilation vol. 3", released="2025-02-22", label="Stem"))
+        _, done = self.run_it()
+        self.assertEqual(done["added"], 1)
+        song = self.written("Jumpstyle/enable secret - make u stay.mp3")
+        self.assertEqual((song["artist"], song["title"], song["album"], song["year"], song["genre"]), ("enable secret", "make u stay", "under.net compilation vol. 3", "2025", "Jumpstyle"))
+        self.assertTrue(song["cover"])
+        self.assertTrue(song["comment"].startswith("https://www.youtube.com/watch?v="))
+        notes = self.log_rows()[-1]["notes"]
+        self.assertIn(f"{curate.AUTO_NOTE}: the official upload of a song brought from Spotify (Stem, released 2025-02-22), as Discogs doesn't have it", notes)
+        self.assertIn("the genre is a guess from the playlist it came from (Euphoric Rave)", notes)
+        self.assertEqual(self.page_song("enable secret - make u stay.mp3")["trust"], "auto", "on Double-check, as everything Curate adds")
+
+    def test_the_genre_your_library_gives_its_artist_comes_first(self):
+        self.song("Hard Trance", name="DJ Chipstyler - Other", notes="")
+        self.brought("DJ Chipstyler - Angels Are Crying", ["DJ Chipstyler"], dict(title="Angels Are Crying", artists=["DJ Chipstyler"], album="The Sound of My Life", released="2020-10-19"))
+        _, done = self.run_it()
+        self.assertEqual(done["added"], 1)
+        self.assertEqual(self.written("Hard Trance/DJ Chipstyler - Angels Are Crying.mp3")["album"], "The Sound of My Life")
+        self.assertNotIn("toss-up", self.log_rows()[-1]["notes"])
+
+    def test_a_version_the_record_doesnt_list_goes_in_with_the_records_genres_to_choose(self):
+        self.fake.add("Lightforce", "Join Me", [("A1", "Join Me (Club Mix)", LENGTH), ("B1", "Join Me (Dub Mix)", LENGTH)], styles=("Hard Trance", "Techno"), year=2000)
+        self.brought("Lightforce - Join Me (Schranz Rework)", ["Lightforce"], dict(title="Join Me (Schranz Rework)", artists=["Lightforce"], album="Join Me", released="2025-08-08", year="2000"))
+        _, done = self.run_it()
+        self.assertEqual(done["added"], 1)
+        row = self.log_rows()[-1]
+        self.assertEqual((row["artist"], row["title"], row["album"], row["year"]), ("Lightforce", "Join Me (Schranz Rework)", "", "2025"))
+        self.assertIn("on Discogs: file says 'Schranz Rework'", row["notes"])
+        self.assertEqual([c for c in row["notes"].split("; ") if c.startswith("genre toss-up")], ["genre toss-up: Hard Trance / Techno"], "the record's tracks don't break the notes apart")
+        self.assertEqual(row["genre"], "Hard Trance")
+
+    def test_a_song_discogs_has_only_on_a_compilation_takes_its_own_release(self):
+        self.fake.add("RomancePlanet", "Greatest Hits", [("1", "Bleed", LENGTH), ("2", "Dance", "2:08")], styles=("Jumpstyle", "Hyperpop"), year=2025, descriptions=("Compilation",))
+        self.brought("RomancePlanet - Bleed", ["RomancePlanet", "Euphorizer"], dict(title="Bleed", artists=["RomancePlanet", "Euphorizer"], album="Bleed", released="2023-05-26"))
+        _, done = self.run_it()
+        self.assertEqual(done["added"], 1)
+        row = self.log_rows()[-1]
+        self.assertEqual((row["artist"], row["title"], row["album"], row["year"], row["genre"]), ("RomancePlanet & Euphorizer", "Bleed", "", "2023", "Jumpstyle"))
+        self.assertIn("Discogs has it only on a compilation, Greatest Hits", row["notes"])
+        self.assertIn("genre toss-up: Jumpstyle / Hyperpop", row["notes"])
+
+    def test_when_its_upload_is_from_that_compilation_the_record_says_it_all(self):
+        self.fake.add("RomancePlanet", "Greatest Hits", [("1", "Bleed", LENGTH), ("2", "Dance", "2:08")], styles=("Jumpstyle",), year=2025, descriptions=("Compilation",))
+        self.brought("RomancePlanet - Bleed", ["RomancePlanet"], dict(title="Bleed", artists=["RomancePlanet"], album="Greatest Hits", released="2025-01-01"))
+        self.run_it()
+        row = self.log_rows()[-1]
+        self.assertEqual((row["album"], row["discogs"]), ("Greatest Hits", "https://www.discogs.com/release/1"))
+        self.assertNotIn("official upload", row["notes"])
+
+    def test_a_song_already_in_your_library_never_goes_in_twice(self):
+        self.brought("RomancePlanet - DREAM", ["RomancePlanet"], dict(title="DREAM", artists=["RomancePlanet"], album="EVOLUTION", released="2025-08-08"))
+        _, done = self.run_it()
+        self.assertEqual(done["added"], 0)
+        self.assertIn("already in your library", self.waiting()[KEY.format("RomancePlanet - DREAM")]["why"].lower())
+
+    def test_with_nothing_to_say_its_genre_it_waits_as_before(self):
+        self.brought("Anor - S4VE", ["Anor"], dict(title="S4VE", artists=["Anor"], album="S4VE", released="2025-08-08"), playlists=("Nowhere",))
+        _, done = self.run_it()
+        self.assertEqual(done["added"], 0)
+        self.assertEqual(self.waiting()[KEY.format("Anor - S4VE")]["why"], "not found on Discogs")
+
+    def test_a_download_that_wasnt_brought_is_curated_as_ever(self):
+        self.file("enable secret - make u stay")
+        _, done = self.run_it()
+        self.assertEqual(done["added"], 0)
+        self.assertEqual(self.waiting()[KEY.format("enable secret - make u stay")]["why"], "not found on Discogs")
+
+    def test_a_brought_song_whose_name_sounds_like_nightcore_is_still_a_song(self):
+        self.song("Nightcore", name="Lost Sky - Other", notes="")
+        self.brought("Lost Sky - Where We Started (Nightcore Mix)", ["Lost Sky"], dict(title="Where We Started (Nightcore Mix)", artists=["Lost Sky"], album="", released="2020-01-01"))
+        _, done = self.run_it()
+        self.assertEqual(done["added"], 1)
+        self.assertEqual(self.log_rows()[-1]["genre"], "Nightcore")
 
 
 class TheCommand(WithPlaylists):

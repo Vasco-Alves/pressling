@@ -123,10 +123,11 @@ def topic_line(desc):
     if album.startswith("℗") or album.startswith("Released on"):
         album = ""
     p_year = re.search(r"℗\s*((?:19|20)\d\d)", desc)
-    rel = re.search(r"Released on:\s*((?:19|20)\d\d)", desc)
+    rel = re.search(r"Released on:\s*((?:19|20)\d\d)(-\d\d-\d\d)?", desc)
     years = [int(m.group(1)) for m in (p_year, rel) if m]
     label = re.search(r"Provided to YouTube by (.+)", desc)
-    return dict(title=parts[0], artists=parts[1:], album=album, year=str(min(years)) if years else "", label=label.group(1).strip() if label else "")
+    return dict(title=parts[0], artists=parts[1:], album=album, year=str(min(years)) if years else "", released=rel.group(0).split(":", 1)[1].strip() if rel else "",
+                label=label.group(1).strip() if label else "")
 
 
 def try_topic(it):

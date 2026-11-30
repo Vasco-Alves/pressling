@@ -204,7 +204,7 @@ def audio_payload(data):
 
 def probe(path):
     out = subprocess.run(["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", "-show_streams",
-                          "--", path], capture_output=True, text=True, encoding="utf-8").stdout
+                          "--", path], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout  # a tag in some other encoding mustn't cost the whole answer: then the song had no codec, and was skipped
     d = json.loads(out or "{}")
     tags = {k.lower(): v for k, v in (d.get("format", {}).get("tags") or {}).items()}
     for k in sorted(tags):  # ffprobe 9 names a comment by its language when that isn't "und" ("comment-eng", as this app writes it): it is still the comment

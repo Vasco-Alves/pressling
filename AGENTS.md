@@ -213,7 +213,11 @@ The songs in the person's Spotify playlists that they don't have as files can be
 - `pressling bring "<playlist>"` fetches them one at a time, with the downloader set under **Settings → Better copies**, into their first downloads folder as "Artist - Title (Version)". Then run `pressling curate` and do everything under **After Curate**, as for any download. `--most N` brings a few, and `--dry-run` only finds the uploads.
 - These are real downloads and slow (about half a minute a song): bring only what the person asked for, and ask before a big playlist.
 - Only an official upload is taken: one that names the song, its artist and its version, and is as long as Spotify's to within 3 s. A song with none is left, with the reason, and looked for again after a month. Never fetch such a song some other way unless the person asks: a fan upload can be sped up, cut or another mix.
-- Each song is fetched once: `brought.json`, next to the log, remembers it by its Spotify track (by its name and length in a playlist kept by an older Pressling), whatever became of it.
+- Each song is fetched once: `brought.json`, next to the log, remembers it by its Spotify track (by its name and length in a playlist kept by an older Pressling), whatever became of it, along with what its official upload says about its release.
+- Curate looks a brought song up on Discogs like any download. When Discogs doesn't have it, lists another cut, or has it only on a compilation, Curate adds it from its official upload instead: Spotify's credit spelled as the release spells it, the release's title, album (none for a single) and release year, the upload as its link, and the release's art. The log's notes say so ("the official upload of a song brought from Spotify"). In **After Curate**, check these as well:
+  - The year is the release's, which can be a reissue's: look for the original on Discogs under the upload's album name (Gigi D'Agostino's Tanzen Vision remix came out on Tecno Fes in 2000, though its upload is a 2016 reissue).
+  - A name Discogs spells otherwise (a remastered mix, say) can be written again in the record's words, as long as the fingerprint matches its video.
+  - The genre is a guess when the notes say "the genre is a guess from the playlist it came from": the person picks it on the page.
 
 ## The browser app
 
