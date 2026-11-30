@@ -5,12 +5,14 @@ Standalone on purpose: it is run with the interpreter from [ytdlp] python in you
 outdated or broken yt-dlp install never affects the rest of the tool.
   python ytdlp_helper.py ...
   search "<query>" [n]      -> JSON list of {id, title, channel, duration, views}
+  songs "<query>" [n]       -> JSON list of {id, title, duration}: YouTube Music's songs, the tracks distributors deliver
   info <video_id>           -> JSON with the title, channel, duration and description
   audio <video_id> <outdir> -> audio for a fingerprint check, into a folder its caller deletes after comparing
 """
 import json
 import os
 import sys
+import urllib.parse
 
 import yt_dlp
 
@@ -31,6 +33,14 @@ def search(query, n=8):
     return [{"id": e.get("id"), "title": e.get("title"), "channel": e.get("channel") or e.get("uploader"),
              "duration": e.get("duration"), "views": e.get("view_count")}
             for e in info.get("entries", []) if e]
+
+
+def songs(query, n=8):
+    """YouTube Music's songs for a search: the tracks distributors deliver, each an official upload. Its list gives little more than their names."""
+    opts = {"quiet": True, "skip_download": True, "extract_flat": "in_playlist", "playlistend": n, "logger": _Quiet()}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info("https://music.youtube.com/search?q=" + urllib.parse.quote(query) + "#songs", download=False)
+    return [{"id": e.get("id"), "title": e.get("title"), "duration": e.get("duration")} for e in (info.get("entries") or [])[:n] if e]
 
 
 def info(video_id):
@@ -64,6 +74,8 @@ if __name__ == "__main__":
     try:
         if cmd == "search":
             print(json.dumps(search(sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 8), ensure_ascii=False))
+        elif cmd == "songs":
+            print(json.dumps(songs(sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 8), ensure_ascii=False))
         elif cmd == "audio":
             print(json.dumps(audio(sys.argv[2], sys.argv[3]), ensure_ascii=False))
         elif cmd == "info":

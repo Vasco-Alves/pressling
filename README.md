@@ -312,6 +312,8 @@ Check Spotify only reads your playlists, the sign-in stays in memory until the a
 
 Check Spotify also searches Spotify for the songs still waiting in your downloads and Review, once per song. Likely matches appear on To check as **Might be on Spotify**, going by name and length, because Spotify gives apps no audio to compare. Open it, listen, and if it's the same recording, choose playlists and the app adds the streamed song to them. Your file stays where it is until you say otherwise.
 
+**Bring to local.** The Playlists page's **Bring to local** tab lists your Spotify playlists, as the last Check Spotify found them, each with the songs in it you don't have as files (a playlist's page links there too). **Bring** fetches them one at a time from their official uploads on YouTube: the copies YouTube makes from what each song's distributor delivers, the same files Spotify streams. One has to name the song, its artist and its version, and be as long as Spotify's to within a few seconds; nothing else is taken, so no fan uploads, video edits or sped-up copies. They're fetched the way **Settings → Better copies** says, into your first downloads folder as "Artist - Title (Version)", and Curate then looks them up like any download: what it can check goes into your library, and the rest waits on To check. A song with no official upload is left for you with the reason, and looked for again after a month. Each song is fetched once, whatever becomes of it, **Stop** finishes the song in hand, and nothing changes on Spotify. `pressling bring` does the same in a terminal.
+
 To turn all this on, create an app at <https://developer.spotify.com/dashboard>, add
 `http://127.0.0.1:8888/callback` as its redirect URI, and put its Client ID in your settings file (`pressling.toml`):
 
@@ -354,6 +356,7 @@ and `pressling <command> --help` explains one. `curator`, Pressling's old name, 
 | Command | What it does |
 |---|---|
 | `pressling genres` | get every style Discogs lists for the records in your library, for the page (files keep their one genre) |
+| `pressling bring [PLAYLIST…] [--list] [--most N] [--dry-run]` | bring the songs of your Spotify playlists that you don't have as files, from their official uploads, into your downloads for Curate; with no playlist, how many each has left |
 | `pressling suggest PLAYLISTS [NAME] [--count N]` | suggest playlists your songs are a confident fit for, to judge by ear on To check (experimental) |
 
 **For AI agents, and for working step by step**
@@ -398,8 +401,8 @@ existing genres, game/TV soundtrack folders.
 
 ## Notes and limits
 
-- Meant for files you already have. It doesn't download music for you to keep, except a better copy you choose to swap in, with the
-  downloader you set under Settings → Better copies. The optional yt-dlp otherwise only fetches audio to compare it with your file, and
+- Meant for files you already have. It doesn't download music for you to keep, except a better copy you choose to swap in, or the songs
+  of a Spotify playlist you choose to bring to local, with the downloader you set under Settings → Better copies. The optional yt-dlp otherwise only fetches audio to compare it with your file, and
   that audio is deleted straight after. Using it is your responsibility; check the terms of the sites you use and your local law.
 - Discogs data: use your own token, stay within the rate limits (the client throttles and caches), and credit
   Discogs where you display its data ("Data provided by Discogs"). Cover images are for your personal tags.

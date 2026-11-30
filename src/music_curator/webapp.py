@@ -34,7 +34,8 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; "
        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 LAN_COOKIE = "curator_lan"
-PC_ONLY = {"/api/better/swap", "/api/settings/better", "/api/settings", "/api/settings/compare", "/api/settings/extras", "/api/settings/check", "/api/settings/pick", "/api/spotify/check", "/api/spotify/move", "/api/spotify/stream", "/api/spotify/send", "/api/export/copy", "/api/export/playlists"}  # choosing folders, writing files elsewhere and signing in to Spotify all happen on the computer
+PC_ONLY = {"/api/better/swap", "/api/settings/better", "/api/settings", "/api/settings/compare", "/api/settings/extras", "/api/settings/check", "/api/settings/pick", "/api/spotify/check", "/api/spotify/move", "/api/spotify/stream", "/api/spotify/send", "/api/export/copy", "/api/export/playlists",
+           "/api/bring/start", "/api/bring/stop"}  # choosing folders, writing files elsewhere, fetching songs and signing in to Spotify all happen on the computer
 ACTIONS = {"keep", "genre", "identify", "drop", "recheck", "better", "cover", "flag", "add", "added", "remove", "pick", "stream", "wrong", "game"}
 ANSWERS_CHANGED = "Another program changed your answers at that very moment, so this wasn't saved. Try again."  # `pressling apply`, say, taking away the ones it carried out
 ANSWERS_BUSY = "Your answers file couldn't be opened just now, so nothing was saved. Try again in a moment."  # saving anyway could put back answers that were taken out of it since it was last read
@@ -1157,6 +1158,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if route == "/api/better/swaps":
             from . import swap
             return self._json(swap.status(self.server))
+        if route == "/api/bring":
+            from . import bring
+            only_the_run = "job" in urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)  # what the page asks while one runs: no need to read your playlists each time
+            return self._json(bring.status(self.server) if only_the_run else bring.overview(self.server))
         if route == "/api/settings/better":
             from . import swap
             how, command = swap.setting()
@@ -1221,7 +1226,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return None
         route = self._route()
         if route not in ("/api/better/swap", "/api/settings/better", "/api/decision", "/api/played", "/api/verified", "/api/settings", "/api/settings/compare", "/api/settings/extras", "/api/settings/check", "/api/settings/pick", "/api/spotify/check", "/api/spotify/move", "/api/spotify/stream", "/api/spotify/send", "/api/curate", "/api/curate/stop", "/api/export/list", "/api/export/copy", "/api/export/stop", "/api/export/playlists",
-                         "/api/playlists/new", "/api/playlists/add", "/api/playlists/remove", "/api/playlists/move", "/api/playlists/rename", "/api/playlists/delete", "/api/playlists/import", "/api/playlists/describe"):
+                         "/api/playlists/new", "/api/playlists/add", "/api/playlists/remove", "/api/playlists/move", "/api/playlists/rename", "/api/playlists/delete", "/api/playlists/import", "/api/playlists/describe",
+                         "/api/bring/list", "/api/bring/start", "/api/bring/stop"):
             return self._reply(404, b"Not found")
         self._when_ready()
         if self.server.lan and route in PC_ONLY and not self._on_this_computer():
@@ -1303,6 +1309,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             from . import own_playlists
             answer = own_playlists.handle(self.server.collection, route, body)
             return self._json(answer, 400 if answer.get("error") else 200)
+        if route.startswith("/api/bring/"):
+            from . import bring
+            if route.endswith("/list"):
+                answer = bring.rows(self.server.collection, str(body.get("playlist") or ""))
+                answer = answer if answer is not None else dict(error="That playlist isn't in what Check Spotify last found. Press Check Spotify, then try again.")
+            else:
+                answer = bring.start(self.server, body.get("playlist")) if route.endswith("/start") else bring.stop(self.server)
+            return self._json(answer, 400 if answer.get("error") else 200)
         if route in ("/api/spotify/check", "/api/spotify/move", "/api/spotify/stream", "/api/spotify/send"):
             names = body.get("playlists")
             if route.endswith("stream") and (not isinstance(names, list) or not 0 < len(names) <= 50 or not all(isinstance(n, str) and n for n in names)):
@@ -1338,6 +1352,8 @@ class Server(http.server.ThreadingHTTPServer):
     spotify_lock = threading.Lock()  # one check at a time
     spotify_client = None  # keeps the sign-in for as long as the app runs
     curate_lock = threading.Lock()  # one run at a time
+    bring_lock = threading.Lock()  # one Bring to local at a time
+    bring_state = bring_stop = None  # how it's going, and the way to stop it
     curate_state, curate_stop = None, None
     export_lock = threading.Lock()  # one copy at a time
     export_state, export_stop = None, None
@@ -1705,11 +1721,11 @@ def serve(port=8765, open_browser=True, lan=False):
 
 
 def _finish_jobs(server, wait_s=120):
-    """Closing while Curate, a swap or a copy runs: each finishes the song in hand and stops, so nothing is left halfway. Ctrl+C again closes at once."""
-    busy = [lock for lock in (getattr(server, "curate_lock", None), getattr(server, "export_lock", None)) if lock is not None and lock.locked()]
+    """Closing while Curate, a swap, a copy or Bring to local runs: each finishes the song in hand and stops, so nothing is left halfway. Ctrl+C again closes at once."""
+    busy = [lock for lock in (getattr(server, "curate_lock", None), getattr(server, "export_lock", None), getattr(server, "bring_lock", None)) if lock is not None and lock.locked()]
     if not busy:
         return
-    for stop in (getattr(server, "curate_stop", None), getattr(server, "export_stop", None), getattr(server, "swap_stop", None)):
+    for stop in (getattr(server, "curate_stop", None), getattr(server, "export_stop", None), getattr(server, "swap_stop", None), getattr(server, "bring_stop", None)):
         if stop is not None:
             stop.set()
     if wait_s > 10:

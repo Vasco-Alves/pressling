@@ -93,6 +93,7 @@ separate Python, set `[ytdlp] python`.
 - "Curate my new downloads": run `pressling curate`, then do everything under **After Curate**.
 - "Open my library": `pressling serve`, in the background.
 - "Apply my answers": see **The browser app**.
+- "Bring my <playlist> to local": see **Bring to local**.
 
 ## The workflow
 
@@ -203,6 +204,16 @@ Checking a song includes asking whether a better recording of it exists: first t
    - `swap` only goes ahead when the copy is the same recording (by fingerprint) and not worse above 16 kHz, and when the song's name is the one its tags give. It moves the old copy to the `Set aside` folder next to the log (nothing is deleted), writes the new one with the song's same tags, cover, name and folder, logs it with the original as `src`, and takes the link and the answer off To check. On any doubt it changes nothing and says why.
      It works while the song plays in the app: the music doesn't stop, and the player goes on from the same place with the new copy once the page reads the library again (at once after **Use found version**; after `swap`, at the page's next **Read the library again** or answer). If another program has the file open (a player, say), it can't be moved: `swap` says so and changes nothing, so ask the person to close it there and run it again.
    - If the length changed, tell them: Spotify matches local files by length too, so playlist entries for that song need adding again.
+
+## Bring to local
+
+The songs in the person's Spotify playlists that they don't have as files can be fetched from their official uploads, the copies YouTube makes from what each song's distributor delivers (the same files Spotify streams).
+
+- `pressling bring` lists each playlist, as their last **Check Spotify** found it, with how many of its songs are left to bring. `pressling bring "<playlist>" --list` lists those songs and what became of the ones brought before. A playlist can be named by its letters alone: "Rave Master Mix" is "💊 Rave Master Mix 💊".
+- `pressling bring "<playlist>"` fetches them one at a time, with the downloader set under **Settings → Better copies**, into their first downloads folder as "Artist - Title (Version)". Then run `pressling curate` and do everything under **After Curate**, as for any download. `--most N` brings a few, and `--dry-run` only finds the uploads.
+- These are real downloads and slow (about half a minute a song): bring only what the person asked for, and ask before a big playlist.
+- Only an official upload is taken: one that names the song, its artist and its version, and is as long as Spotify's to within 3 s. A song with none is left, with the reason, and looked for again after a month. Never fetch such a song some other way unless the person asks: a fan upload can be sped up, cut or another mix.
+- Each song is fetched once: `brought.json`, next to the log, remembers it by its Spotify track (by its name and length in a playlist kept by an older Pressling), whatever became of it.
 
 ## The browser app
 

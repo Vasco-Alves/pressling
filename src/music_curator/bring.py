@@ -1,0 +1,579 @@
+"""Bring to local: the songs in your Spotify playlists that you have no file of, fetched from their official uploads with your own downloader.
+
+What's in each playlist is what the last Check Spotify found: nothing new is asked of Spotify. A song counts as yours when a file the app knows (in your library,
+your downloads or your Review folder) has its name and about its length, or is the same song under another version's name with the very same length.
+
+Each song is looked for on YouTube as its official upload: the copy YouTube makes from what the song's distributor delivers, the same files Spotify gets (a
+"- Topic" channel, with "Provided to YouTube by" in its description). It has to name the song, its artist and its version, and last as long as Spotify's to within
+a few seconds. Nothing else is taken: no fan upload, no video edit, no sped-up or slowed copy. It's fetched the way you chose in Settings, under Better copies, into
+your first downloads folder as "Artist - Title (Version)". From there Curate looks it up like any download: only what the evidence settles goes into your library,
+and the rest waits on To check. Nothing changes on Spotify.
+
+What's been brought is remembered by its Spotify track, so a song is never fetched twice, whatever became of it. A song with no official upload is looked for again
+after a month. One song at a time; Stop (or closing the app) finishes the song in hand.
+"""
+import datetime
+import hashlib
+import os
+import re
+import shutil
+import threading
+import time
+
+from . import curate, keys, other_sources, samerec, spotify, swap, tagwriter, webapp
+
+NEAR_S = 3  # an official upload this close to Spotify's length is the same release: both are made from the files its distributor delivers
+LOOK_AGAIN_DAYS = 30  # a song with no official upload yet is looked for again after this long: uploads keep coming
+PAUSE_S = 1.5  # between songs, so YouTube isn't rushed
+GIVE_UP_AFTER = 3  # downloads failing in a row before the downloader is taken to be broken
+TOPICS_TRIED = 4  # official uploads of the right length looked at closely for one song (each takes a request of its own)
+LONGEST_NAME = 150  # characters in a file's name: Windows paths can't be much longer than 250
+STATES = ("brought", "none", "failed")
+TRACK = re.compile(r"spotify:track:([A-Za-z0-9]{10,40})")
+VIDEO = re.compile(r"[A-Za-z0-9_-]{11}")
+WATCH = re.compile(r"https://www\.youtube\.com/watch\?v=[A-Za-z0-9_-]{11}")
+FEATURED = re.compile(r"(?:feat\.?|ft\.?|featuring|with)\s", re.I)
+SAYS_NOTHING = {"original", "originalmix", "originalversion"}  # what a song is when its name says nothing about its version
+CUT = re.compile(r"(?:radio|single|short|album)?(?:edit|mix|version|cut)|(?:(?:19|20)\d\d)?remaster(?:ed)?(?:(?:19|20)\d\d)?(?:version)?|mono|stereo")  # (as keys.plain writes them)
+SAME_CUT_S = 1  # how close the lengths must be for a cut one service names and the other doesn't
+TEMP_PREFIX, TEMP_SUFFIX = ".tmp_bring_", ".part"  # a song on its way into your downloads: no player or Curate lists a name like that
+
+
+class Stop(Exception):
+    """Nothing more can be brought just now; the message says why, in words for the person."""
+
+
+class Unreachable(Exception):
+    """YouTube couldn't be asked just now: that says nothing about the song, so it's tried again next time."""
+
+
+# ---------------- what's been brought ----------------
+
+def record_path(paths):
+    return os.path.join(os.path.dirname(paths["decisions"]), "brought.json")
+
+
+def read_record(paths):
+    """What's been brought or looked for before: {Spotify track id: {state, name, at, ...}}. None if the file is there and couldn't be opened just now:
+    that isn't an empty one, and saving as if it were would forget every song in it."""
+    saved = spotify._load(record_path(paths))
+    return None if saved is None else {k: v for k, v in saved.items() if isinstance(v, dict) and v.get("state") in STATES}
+
+
+def _write_record(paths, record):
+    return spotify._save(record_path(paths), record, ensure_ascii=False, indent=1)
+
+
+def settled(entry, today=None):
+    """Is there nothing to do for this song for now? Brought: never again. No official upload: not until a month has gone by. A download that failed: next time."""
+    if not entry:
+        return False
+    if entry.get("state") == "brought":
+        return True
+    if entry.get("state") == "none":
+        try:
+            return ((today or datetime.date.today()) - datetime.date.fromisoformat(str(entry.get("at"))[:10])).days < LOOK_AGAIN_DAYS
+        except ValueError:
+            return False
+    return False
+
+
+# ---------------- what's in your playlists ----------------
+
+def song_name(song):
+    who = " & ".join(song["artists"])
+    return f"{who} - {song['name']}" if who else song["name"]
+
+
+def song_id(entry):
+    """What a streamed song in a playlist is known by here: its Spotify track. A playlist kept by an older Pressling has no track ids, and then it's its name and
+    length. None for what isn't a song to bring: one of your own files, an episode, a song Spotify has lost, a mix."""
+    if not isinstance(entry, dict) or entry.get("local"):
+        return None
+    artist, name, secs = spotify._saved_entry(entry)
+    if not name.strip() or not secs or secs > spotify.LONGEST_SONG_S:
+        return None
+    m = TRACK.fullmatch(str(entry.get("uri") or ""))
+    if m:
+        return m[1]
+    return f"{spotify._plain(artist)}|{spotify._plain(name)}|{round(secs)}" if entry.get("uri") is None else None
+
+
+def _streamed(cache):
+    """Each streamed song in your playlists once, in the order first met: ({song id: {id, artists, name, secs, playlists}}, {playlist name: [song id, ...]})."""
+    songs, lists, known = {}, {}, {}
+    playlists = [p for p in cache.values() if isinstance(p, dict) and isinstance(p.get("entries"), list) and isinstance(p.get("name"), str) and p["name"].strip()]
+    for e in (e for p in playlists for e in p["entries"] if isinstance(e, dict) and TRACK.fullmatch(str(e.get("uri") or ""))):
+        known.setdefault(song_id(dict(e, uri=None)), song_id(e))  # the same song in a playlist kept without ids is this track
+    for playlist in playlists:
+        ids = lists.setdefault(playlist["name"], [])
+        for e in playlist["entries"]:
+            sid = song_id(e)
+            sid = known.get(sid, sid)
+            if not sid:
+                continue
+            _, name, secs = spotify._saved_entry(e)
+            song = songs.setdefault(sid, dict(id=sid, artists=[a.strip() for a in e.get("artists") or [] if isinstance(a, str) and a.strip()], name=name.strip(), secs=secs, playlists=[]))
+            if playlist["name"] not in song["playlists"]:
+                song["playlists"].append(playlist["name"])
+            if sid not in ids:
+                ids.append(sid)
+    return songs, lists
+
+
+def _yours(files):
+    """The files you have: by full name, and by song whatever the version, each with its lengths. A file with no tags goes by its name, read as "Artist - Title"."""
+    names, songs = {}, {}
+    for s in files:
+        artist, title = s["artist"], s["title"]
+        if s.get("_tagless"):
+            artist, dash, title = os.path.splitext(s["file"])[0].partition(" - ")
+            artist, title = (artist, title) if dash else ("", artist)
+        names.setdefault((spotify._plain(artist), spotify._plain(title)), []).append(s["secs"] or 0)
+        if artist:
+            songs.setdefault(spotify._any_version(artist, title), []).append(s["secs"] or 0)
+    return names, songs
+
+
+def have(song, yours):
+    """Do you have this streamed song as a file? By its full name and about its length (the rule the Playlists page goes by), or as the same song under another
+    version's name with the very same length: "Song (Original Mix)" is Spotify's "Song"."""
+    names, songs = yours
+    key = ("" if " ".join(song["artists"]) == "Unknown Artist" else spotify._plain(" ".join(song["artists"])), spotify._plain(song["name"]))
+    if any(x and abs(x - song["secs"]) <= spotify.MAY_BE_GAP_S for x in names.get(key, ())):
+        return True
+    version = spotify._any_version(song["artists"][0] if song["artists"] else "", song["name"], streamed=True)
+    return not version.endswith("|") and any(x and abs(x - song["secs"]) <= NEAR_S for x in songs.get(version, ()))
+
+
+def survey(collection):
+    """Your Spotify playlists as the last Check Spotify found them, against the files you have: {lists: {playlist name: [track id, ...]}, songs: {track id: song},
+    yours: {the track ids you have as files}}. None when there's nothing to go by: Check Spotify hasn't been pressed, or what it kept can't be opened just now."""
+    cache = spotify._read_cache(collection.paths)
+    if not cache:
+        return None
+    songs, lists = _streamed(cache)
+    yours = _yours(list(collection.songs.values()))
+    return dict(lists=lists, songs=songs, yours={i for i, s in songs.items() if have(s, yours)})
+
+
+def named(name, lists):
+    """The playlist you mean, by its name as Spotify has it, in any capitals, or by its letters alone: "Rave Master Mix" is "💊 Rave Master Mix 💊"."""
+    if name in lists:
+        return name
+    for same in (lambda n: n.casefold() == name.casefold(), lambda n: keys.plain(n) and keys.plain(n) == keys.plain(name)):
+        found = [n for n in lists if same(n)]
+        if len(found) == 1:
+            return found[0]
+    return None
+
+
+def state_of(song_id, found, record, today=None):
+    """Where one song stands: brought, yours (you have it as a file), none (no official upload, looked for lately), or left (still to bring, a failed download included)."""
+    entry = record.get(song_id)
+    if entry and entry.get("state") == "brought":
+        return "brought"
+    if song_id in found["yours"]:
+        return "yours"
+    return "none" if settled(entry, today) else "left"
+
+
+def counts(found, record):
+    """Each playlist's numbers, for the Bring to local list: [{name, songs, yours, left, brought, none, failed}], most left to bring first."""
+    out = []
+    for name, ids in found["lists"].items():
+        states = [state_of(i, found, record) for i in ids]
+        out.append(dict(name=name, songs=len(ids), yours=states.count("yours"), left=states.count("left"), brought=states.count("brought"), none=states.count("none"),
+                        failed=sum(1 for i in ids if (record.get(i) or {}).get("state") == "failed")))
+    return sorted(out, key=lambda p: (-p["left"], p["name"].casefold()))
+
+
+def _where(entry, inbox_songs):
+    """What became of a song brought before, in words for the person."""
+    song = inbox_songs.get(webapp.norm(entry.get("file") or ""))
+    if song and song["done"]:
+        return "In your library"
+    if song and song.get("looked"):
+        return "Waiting for you on To check"
+    if song or os.path.isfile(entry.get("file") or ""):
+        return "In your downloads, for Curate to look up"
+    return "Not in your downloads any more"
+
+
+def rows(collection, playlist):
+    """One playlist's songs you have no file of, and those brought before, in its order: [{id, name, secs, state, said, url}], or None if there's no such playlist."""
+    found, record = survey(collection), read_record(collection.paths) or {}
+    name = named(playlist, found["lists"]) if found else None
+    if not name:
+        return None
+    inbox_songs = {webapp.norm(s["_path"]): s for s in collection.songs.values() if s["area"] == "inbox"}
+    out = []
+    for i in found["lists"][name]:
+        state, entry, song = state_of(i, found, record), record.get(i) or {}, found["songs"][i]
+        if state == "yours":
+            continue
+        said = (_where(entry, inbox_songs) if state == "brought" else entry.get("why") or "No official upload on YouTube." if state == "none"
+                else f"Couldn't be fetched last time: {entry.get('why', '')}" if entry.get("state") == "failed" else "")
+        url = str(entry.get("url") or "")
+        out.append(dict(id=i, name=song_name(song), secs=song["secs"], state=state, said=said, url=url if WATCH.fullmatch(url) else ""))
+    return dict(playlist=name, songs=out)
+
+
+# ---------------- finding the official upload ----------------
+
+def _version(title):
+    """A title's song and what it says about its version, the way either service writes it: "Song (feat. B) - X Remix" is ("song", {"xremix"}).
+    Who's featured isn't a version, and "Original Mix" is what a song is when its name says nothing."""
+    notes, m = [], spotify.VERSION_TAIL.search(title)
+    if m:
+        tail = title[m.start():].strip(" -")  # "X's Remix [Remastered]" says two things, as "(X's Remix) [Remastered]" does
+        notes.append(re.sub(r"\s*[(\[][^)\]]*[)\]]", "", tail))
+        notes += re.findall(r"[(\[]([^)\]]*)[)\]]", tail)
+        title = title[:m.start()]
+    notes += re.findall(r"[(\[]([^)\]]*)[)\]]", title)
+    base = re.sub(r"\s*[(\[][^)\]]*[)\]]", "", title)
+    return keys.plain(base), {keys.plain(n) for n in notes if n.strip() and not FEATURED.match(n.strip())} - SAYS_NOTHING - {""}
+
+
+def _a_cut(words):
+    """Do these version words only say how the same recording was cut or mastered? "Radio Edit", "Single Version", "Remastered 2011"."""
+    return bool(words) and all(CUT.fullmatch(w) for w in words)
+
+
+def same_song(line, song, gap=0):
+    """Does an official upload's own line ("Title · Artist · ...") name this song: the same title and version, with its first artist among those credited?
+    One service may leave out what the other says about a cut ("Valhalla" and "Valhalla (Radio Edit)", 3:58 both): with the very same length, that's the same."""
+    (mine, said), (theirs, says) = _version(song["name"]), _version(line["title"])
+    if mine != theirs or not song["artists"] or not curate.same_artist(song["artists"][0], " & ".join(line["artists"])):
+        return False
+    return said == says or (abs(gap) <= SAME_CUT_S and ((not said and _a_cut(says)) or (not says and _a_cut(said))))
+
+
+def _trouble(answer):
+    """What went wrong asking YouTube, in a few words."""
+    why = answer.get("error") if isinstance(answer, dict) else ""
+    return f"YouTube couldn't be asked just now ({' '.join(str(why).split())[:160]})." if why else "YouTube couldn't be asked just now."
+
+
+def _looked_at(yt, vid, song):
+    """(the upload with this id, if it's an official one of this song and as long: {url, title, artist, secs, label}, else None; and whether it's an official upload
+    at all). Raises Unreachable."""
+    info = yt("info", vid)
+    if not isinstance(info, dict) or info.get("error"):
+        raise Unreachable(_trouble(info))
+    secs, line = info.get("duration"), other_sources.topic_line(str(info.get("description") or ""))
+    if type(secs) not in (int, float) or abs(secs - song["secs"]) > NEAR_S or not line or not same_song(line, song, secs - song["secs"]):
+        return None, bool(line)
+    return dict(url=f"https://www.youtube.com/watch?v={vid}", title=line["title"], artist=" & ".join(line["artists"]), secs=secs, label=line["label"]), True
+
+
+def upload_for(song, yt=None):
+    """(the song's official upload {url, title, artist, secs, label}, or None; and when there's none, why, in words for the person). Looks on YouTube, nowhere else:
+    first among YouTube Music's songs, which are all official uploads, then in YouTube's own search, where an official one can sit under the artist's channel.
+    Raises Unreachable when YouTube couldn't be asked: that isn't the same as it having no upload."""
+    yt = yt or other_sources.yt
+    base, title = _version(song["name"])[0], re.sub(r"\s+-\s+", " ", song["name"])
+    first, everyone = (" ".join(x for x in (who, title) if x) for who in (song["artists"][0] if song["artists"] else "", " ".join(song["artists"][:3])))
+    tried, asked, searched, trouble, best, official = set(), 0, 0, "", None, False
+    for kind, query in dict.fromkeys([("songs", first), ("songs", everyone), ("search", first)]):  # with all its artists named, a song can come up that didn't
+        found = yt(kind, query, "10")
+        if not isinstance(found, list):
+            trouble = _trouble(found)
+            continue
+        searched += 1
+        picks = []
+        for v in found:
+            vid, title, secs = (str(v.get("id") or ""), str(v.get("title") or ""), v.get("duration")) if isinstance(v, dict) else ("", "", None)
+            if not VIDEO.fullmatch(vid) or vid in tried or (type(secs) in (int, float) and abs(secs - song["secs"]) > NEAR_S):  # another version, or another edit of it
+                continue
+            if (_version(title)[0] == base) if kind == "songs" else (base and base in keys.plain(title)):  # a song by its own name; a video named after it
+                picks.append(vid)
+        for vid in picks[:TOPICS_TRIED]:
+            tried.add(vid)
+            try:
+                got, one = _looked_at(yt, vid, song)
+            except Unreachable as ex:
+                trouble = str(ex)
+                continue
+            asked, official = asked + 1, official or one
+            if got and (best is None or abs(got["secs"] - song["secs"]) < abs(best["secs"] - song["secs"])):
+                best = got
+        if best:
+            return best, ""
+    if not searched or len(tried) > asked:  # YouTube couldn't be asked, or not about every likely one: that says nothing yet about the song
+        raise Unreachable(trouble)
+    return None, ("YouTube's official uploads of that name are another version or another length." if official else "YouTube has no official upload of it.")
+
+
+def file_name(song):
+    """What it's called in your downloads, the way Curate reads names best: "Artist & Other - Title (Version)" ("Song - X Remix" is how Spotify writes a version)."""
+    title, m = song["name"], spotify.VERSION_TAIL.search(song["name"])
+    if m:
+        title = f"{title[:m.start()].rstrip()} ({title[m.start():].strip(' -')})"
+    return tagwriter.safe_filename(song_name(dict(song, name=title)))[:LONGEST_NAME].rstrip(". ")
+
+
+# ---------------- fetching ----------------
+
+def downloads_folder(paths):
+    """The first of your downloads folders, where brought songs go for Curate. None if it isn't there."""
+    inbox = paths.get("inbox") or []
+    first = ([inbox] if isinstance(inbox, str) else list(inbox) or [""])[0]
+    return first if first and os.path.isdir(first) else None
+
+
+def _secs(path):
+    try:
+        return samerec.duration(path)
+    except (OSError, ValueError):  # no length to be had: that's not a reason to fetch over it
+        return 0
+
+
+def _into_downloads(paths, folder, song, url, how, command, stopping, fetch):
+    """The song fetched into your downloads folder under its name. Returns where it is. A song of that name and length there already is taken to be it, and isn't
+    fetched; one of that name and another length is another song, and nothing is fetched over it."""
+    stem = file_name(song)
+    there = next((os.path.join(folder, stem + ext) for ext in swap.AUDIO if os.path.isfile(os.path.join(folder, stem + ext))), None)
+    if there:
+        secs = _secs(there)
+        if secs and abs(secs - song["secs"]) > NEAR_S:
+            raise swap.Fail(f"Another song called that is in your downloads already, {_length(secs)} long, so this one wasn't fetched over it.")
+        return there
+    with samerec.scratch(os.path.join(paths["work"], "brought")) as scratch:
+        got = fetch(url, scratch, how, command, stopping)
+        dest = os.path.join(folder, stem + os.path.splitext(got)[1].lower())
+        part = os.path.join(folder, f"{TEMP_PREFIX}{hashlib.sha1(song['id'].encode('utf-8')).hexdigest()[:16]}{TEMP_SUFFIX}")
+        try:
+            shutil.copyfile(got, part)  # under a name nothing lists, then its own in one step: Curate never meets half a song
+            if os.path.exists(dest):
+                os.remove(part)
+            else:
+                os.replace(part, dest)
+        except OSError as ex:
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+            raise swap.Fail(f"It couldn't be saved in your downloads folder: {ex.strerror or ex}") from ex
+    return dest
+
+
+def bring(paths, songs, how, command, stopping=None, progress=None, find=None, fetch=None, pause=None):
+    """Fetch these songs (from survey) into your first downloads folder, one at a time, skipping those settled already.
+    Returns {brought, none, failed: [names], stopped, said}. Raises Stop when it can't begin."""
+    progress, stopping = progress or (lambda **_: None), stopping or threading.Event()
+    find, fetch, pause = find or upload_for, fetch or swap.fetch, PAUSE_S if pause is None else pause
+    record, folder = read_record(paths), downloads_folder(paths)
+    if record is None:
+        raise Stop("The list of songs brought before couldn't be opened just now, so nothing was fetched. Try again in a moment.")
+    if not folder:
+        raise Stop("Your downloads folder isn't there, so nothing was fetched. Check it in Settings.")
+    out, todo, fails = dict(brought=[], none=[], failed=[], stopped=False, said=""), [s for s in songs if not settled(record.get(s["id"]))], 0
+    for n, song in enumerate(todo):
+        if stopping.is_set():
+            out["stopped"] = True
+            break
+        name, today = song_name(song), datetime.date.today().isoformat()
+        progress(done=n, total=len(todo), name=name)
+        about = dict(name=name, secs=song["secs"], playlists=song["playlists"], at=today)
+        try:
+            upload, why, unreachable = *find(song), False
+        except Unreachable as ex:
+            upload, why, unreachable = None, str(ex), True
+        if stopping.is_set():
+            out["stopped"] = True
+            break
+        if unreachable:  # nothing learnt about the song: it's tried again next time
+            fails += 1
+            record[song["id"]] = dict(about, state="failed", why=why)
+            out["failed"].append(name)
+        elif not upload:
+            record[song["id"]] = dict(about, state="none", why=why)
+            out["none"].append(name)
+        else:
+            try:
+                dest = _into_downloads(paths, folder, song, upload["url"], how, command, stopping, fetch)
+            except swap.Fail as ex:
+                if stopping.is_set():  # cut short by Stop: that's no fault of the song's
+                    out["stopped"] = True
+                    break
+                fails += 1
+                record[song["id"]] = dict(about, state="failed", why=str(ex), url=upload["url"])
+                out["failed"].append(name)
+            else:
+                fails = 0
+                record[song["id"]] = dict(about, state="brought", file=dest, url=upload["url"])
+                out["brought"].append(name)
+        if not _write_record(paths, record):
+            out["said"] = "What was brought couldn't be noted down just now, so it stopped there. Try again in a moment."
+            break
+        if fails >= GIVE_UP_AFTER:
+            out["said"] = f"Fetching failed {fails} times in a row, so it stopped there. The last time: {record[song['id']]['why']}"
+            break
+        if n + 1 < len(todo) and stopping.wait(pause):
+            out["stopped"] = True
+            break
+    progress(done=len(out["brought"]) + len(out["none"]) + len(out["failed"]), total=len(todo), name="")
+    return out
+
+
+def said(result, folder=""):
+    """One run, in words for the person."""
+    got, none, failed = len(result["brought"]), len(result["none"]), len(result["failed"])
+    parts = ["Stopped early." if result.get("stopped") else "",
+             f"Brought {got} song{'' if got == 1 else 's'}{f' into {folder}' if folder else ''}: press Curate to check {'it' if got == 1 else 'them'}." if got else "Nothing new was brought.",
+             f"{none} {'has' if none == 1 else 'have'} no official upload on YouTube." if none else "",
+             f"{failed} couldn't be fetched, and will be tried again next time." if failed else "", result.get("said") or ""]
+    return " ".join(p for p in parts if p)
+
+
+# ---------------- from the page ----------------
+
+def overview(server):
+    """What the Bring to local tab shows: whether songs can be fetched, each playlist's numbers, and the run in progress or the last one."""
+    collection = server.collection
+    how, _ = swap.setting()
+    folder = downloads_folder(collection.paths) if collection else None
+    found = survey(collection) if collection else None
+    record = (read_record(collection.paths) if collection else None) or {}
+    return dict(ready=bool(how), folder=os.path.basename(os.path.normpath(folder)) if folder else "", checked=str(spotify.read_state(collection.paths).get("checked") or "") if collection else "",
+                playlists=counts(found, record) if found else None, job=status(server))
+
+
+def status(server):
+    state, stop = dict(getattr(server, "bring_state", None) or {}), getattr(server, "bring_stop", None)
+    running = bool(state.get("running"))
+    return dict(running=running, stopping=running and bool(stop and stop.is_set()), playlist=state.get("playlist", ""), done=state.get("done", 0), total=state.get("total", 0),
+                name=state.get("name", ""), failed=state.get("failed", ""), said=state.get("said", ""))
+
+
+def start(server, playlist):
+    """Bring to local, pressed on a playlist: its songs are fetched in the background, one at a time. The page follows it through status()."""
+    collection = server.collection
+    if not collection:
+        return dict(error="Choose your folders first.")
+    how, command = swap.setting()
+    if not how:
+        return dict(error="Choose how Pressling fetches songs first: Settings, under Better copies.", settings=True)
+    found = survey(collection)
+    if not found:
+        return dict(error="Press Check Spotify first, so Pressling knows what's in your playlists.")
+    name = named(str(playlist or ""), found["lists"])
+    if not name:
+        return dict(error="That playlist isn't in what Check Spotify last found. Press Check Spotify, then try again.")
+    record = read_record(collection.paths)
+    if record is None:
+        return dict(error="The list of songs brought before couldn't be opened just now. Try again in a moment.")
+    todo = [found["songs"][i] for i in found["lists"][name] if state_of(i, found, record) == "left"]
+    if not todo:
+        return dict(error=f"There's nothing left to bring from {name}.")
+    lock = server.bring_lock
+    if not lock.acquire(blocking=False):
+        return dict(error="Songs are being brought already. Wait for that to finish, or stop it.")
+    try:
+        state = server.bring_state = dict(running=True, playlist=name, done=0, total=len(todo), name="", failed="", said="")
+        stop = server.bring_stop = threading.Event()
+        paths, folder = collection.paths, os.path.basename(os.path.normpath(downloads_folder(collection.paths) or ""))
+
+        def work():
+            try:
+                state.update(said=said(bring(paths, todo, how, command, stop, state.update), folder))
+            except Stop as ex:
+                state.update(failed=str(ex))
+            except Exception as ex:  # noqa: BLE001  the page must never be left saying it's running
+                state.update(failed=f"Bringing stopped unexpectedly ({type(ex).__name__}). What was brought stays.")
+            finally:
+                state.update(running=False)
+                lock.release()
+
+        threading.Thread(target=work, daemon=True, name="bring").start()
+    except BaseException:
+        lock.release()
+        raise
+    return dict(started=True, total=len(todo), playlist=name)
+
+
+def stop(server):
+    """Finish the song in hand, then stop. What was brought stays."""
+    if getattr(server, "bring_stop", None):
+        server.bring_stop.set()
+    return dict(ok=True)
+
+
+# ---------------- from a terminal ----------------
+
+def _length(secs):
+    return f"{int(secs) // 60}:{int(secs) % 60:02d}"
+
+
+def main(names, list_them=False, most=None, dry_run=False):
+    """`pressling bring [PLAYLIST ...] [--list] [--most N] [--dry-run]`: the same from a terminal, for you or your agent."""
+    paths = webapp.app_paths()
+    collection = webapp.Collection(paths)
+    collection.refresh()
+    found = survey(collection)
+    if not found:
+        print("Nothing to go by yet: press Check Spotify on the Playlists page first, so Pressling knows what's in your playlists.")
+        return 1
+    record = read_record(paths)
+    if record is None:
+        print("The list of songs brought before couldn't be opened just now. Try again in a moment.")
+        return 1
+    checked = str(spotify.read_state(paths).get("checked") or "")[:16].replace("T", " ")
+    if not names:
+        rows_ = [p for p in counts(found, record) if p["left"] or p["brought"] or p["none"]]
+        for p in rows_:
+            print(f"  {p['name']}: {p['left']} to bring ({p['yours']} of {p['songs']} as files" + (f", {p['brought']} brought" if p["brought"] else "") + (f", {p['none']} with no official upload" if p["none"] else "") + ")")
+        print(("Nothing to bring: you have every song in your Spotify playlists as a file." if not rows_ else f'Bring one with: pressling bring "<playlist>"') + (f" (as Check Spotify found them on {checked})" if checked else ""))
+        return 0
+    chosen = []
+    for want in names:
+        name = named(want, found["lists"])
+        if not name:
+            close = [n for n in found["lists"] if keys.plain(want) and keys.plain(want) in keys.plain(n)]
+            print(f'No Spotify playlist called "{want}" in what Check Spotify last found.' + (f" Did you mean: {', '.join(close[:5])}?" if close else ""))
+            return 1
+        chosen.append(name)
+    if list_them:
+        for name in chosen:
+            listed = rows(collection, name)
+            p = next(x for x in counts(found, record) if x["name"] == name)
+            print(f"{name}: {p['songs']} songs on Spotify, {p['yours']} as files, {p['left']} to bring")
+            for r in listed["songs"]:
+                print(f"  {r['state']:8} {r['name']} ({_length(r['secs'])})" + (f": {r['said']}" if r["said"] else ""))
+        return 0
+    todo = list({i: found["songs"][i] for name in chosen for i in found["lists"][name] if state_of(i, found, record) == "left"}.values())[:most or None]
+    if not todo:
+        print("Nothing left to bring from " + ", ".join(chosen) + ".")
+        return 0
+    if dry_run:
+        for n, song in enumerate(todo, 1):
+            try:
+                upload, why = upload_for(song)
+            except Unreachable as ex:
+                upload, why = None, str(ex)
+            print(f"  [{n}/{len(todo)}] {song_name(song)} ({_length(song['secs'])}): " + (f"{upload['url']} ({upload['artist']} - {upload['title']}, {_length(upload['secs'])})" if upload else f"no official upload: {why}"), flush=True)
+        print("Nothing was fetched (a dry run).")
+        return 0
+    how, command = swap.setting()
+    if not how:
+        print("Choose how Pressling fetches songs first: Settings, under Better copies.")
+        return 1
+
+    def shown(done, total, name):
+        if name:
+            print(f"  [{done + 1}/{total}] {name}", flush=True)
+
+    try:
+        result = bring(paths, todo, how, command, progress=shown)
+    except Stop as ex:
+        print(ex)
+        return 1
+    except KeyboardInterrupt:
+        print("Stopped. What was brought stays.")
+        return 1
+    print(said(result, os.path.basename(os.path.normpath(downloads_folder(paths) or ""))))
+    for word, names_ in (("No official upload", result["none"]), ("Couldn't fetch", result["failed"])):
+        for n in names_:
+            print(f"  {word}: {n}")
+    return 0 if not result["failed"] else 1

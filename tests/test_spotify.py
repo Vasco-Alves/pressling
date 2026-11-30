@@ -561,6 +561,23 @@ class ToRemove(Checking):
         self.assertFalse([url for url in fake.calls if "/items?" in url])
         self.assertEqual(self.listed()[0]["count"], 1, "the list still comes from what it read before")
 
+    def test_a_playlist_kept_by_an_older_pressling_is_read_once_more_for_its_track_ids(self):
+        fake = FakeSpotify({RAVE: [dict(name="X", artists=["Gone"])]}, snapshots={RAVE: "v1"})
+        self.run_check(fake)
+        with open(spotify.cache_path(self.paths), encoding="utf-8") as f:
+            kept = json.load(f)
+        for playlist in kept.values():
+            for e in playlist["entries"]:
+                del e["uri"]  # how an older Pressling kept them
+        with open(spotify.cache_path(self.paths), "w", encoding="utf-8") as f:
+            json.dump(kept, f)
+        fake.calls.clear()
+        self.run_check(fake)
+        self.assertTrue([url for url in fake.calls if "/items?" in url], "read again: Bring to local goes by track ids")
+        fake.calls.clear()
+        self.run_check(fake)
+        self.assertFalse([url for url in fake.calls if "/items?" in url], "and after that, not while it doesn't change")
+
     def test_a_playlist_that_changed_is_read_again_and_the_list_shrinks(self):
         fake = FakeSpotify({RAVE: [dict(name="X", artists=["Gone"])]}, snapshots={RAVE: "v1"})
         self.run_check(fake)

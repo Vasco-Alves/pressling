@@ -601,7 +601,8 @@ def check(client, collection):
         unknown = [n for n in wanted if n not in mine]
         for name in sorted(mine, key=lambda n: n not in wanted):  # the ones you're adding to first, in case Spotify stops us partway
             info, known = mine[name], cache.get(mine[name]["id"])
-            if isinstance(known, dict) and info["snapshot"] and known.get("snapshot") == info["snapshot"] and isinstance(known.get("entries"), list):
+            if isinstance(known, dict) and info["snapshot"] and known.get("snapshot") == info["snapshot"] and isinstance(known.get("entries"), list) \
+                    and all("uri" in e for e in known["entries"] if isinstance(e, dict)):  # (one kept by an older Pressling has no track ids: it's read once more)
                 read[name] = known["entries"]  # unchanged since last time: no need to ask
                 known["name"] = name  # it may have been renamed, which isn't a change to what's in it
             else:

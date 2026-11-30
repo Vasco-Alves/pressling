@@ -538,6 +538,15 @@ kbd { padding: 1px 5px; border-radius: var(--r-xs); background: var(--surface-3)
 .import-one { padding: 3px 0; overflow-wrap: anywhere; }
 .import-one .twin { margin-top: 2px; }
 .away-list { margin: 0; padding-left: 18px; font-size: 13px; color: var(--ink-2); }
+.bring-card .bring-more { margin-top: 8px; }
+.bring-list { list-style: none; margin: 6px 0 0; padding: 0; font-size: 13px; }
+.bring-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.bring-list .sub { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.bring-said { flex-basis: 100%; color: var(--ink-2); }
+.bring-none .bring-name { color: var(--ink-3); }
+.bring-brought .bring-said { color: var(--good); }
+.bring-link { margin-left: auto; }
+.bring-setup a, .bring-all { overflow-wrap: anywhere; }
 .hintbar { color: var(--ink-3); font-size: 13px; margin-top: 16px; }
 code { font: 12px ui-monospace, Consolas, monospace; background: var(--surface-2); padding: 1px 5px; border-radius: var(--r-xs); }
 

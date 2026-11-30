@@ -140,6 +140,11 @@ def main(argv=None, prog="pressling"):
         (["url"], {"nargs": "?", "help": "where the better copy is"}),
         (["--file"], {"help": "a better copy you already have, in place of the link"}),
         (["--why"], {"default": "", "help": "what makes it better, for the log"}))
+    add("bring", "bring to local: the songs in your Spotify playlists you have no file of, fetched from their official uploads the way Settings says, into your downloads for Curate",
+        (["playlists"], {"nargs": "*", "help": "Spotify playlists to bring, by name (with none: each playlist and how many of its songs are left to bring)"}),
+        (["--list"], {"dest": "list_them", "action": "store_true", "help": "list those playlists' songs, and what became of the ones brought before; fetch nothing"}),
+        (["--most"], {"type": int, "help": "bring at most this many songs this time"}),
+        (["--dry-run"], {"action": "store_true", "help": "find each song's official upload, and fetch nothing"}))
     add("write", "copy audio into the library with clean tags + cover, and append to the log",
         (["plan"], {}), (["--dry-run"], {"action": "store_true"}))
     add("serve", "open the library in your browser: explore it, follow the progress, check songs by ear",
@@ -226,6 +231,12 @@ def main(argv=None, prog="pressling"):
             sys.exit("Give either the link to the better copy or --file with one you have.")
         _need("library"), _need("log")
         return swap.main(args.song, args.url, args.file, args.why)
+    if args.cmd == "bring":
+        from . import bring
+        _need("library"), _need("log"), _need("inbox")
+        if args.most is not None and args.most < 1:
+            sys.exit("--most needs a number of songs, 1 or more.")
+        return bring.main(args.playlists, args.list_them, args.most, args.dry_run)
     if args.cmd == "write":
         from . import tagwriter
         library, log = _need("library"), _need("log")
