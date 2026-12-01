@@ -13,7 +13,7 @@ import unicodedata
 
 from . import config, tagwriter
 from . import discogs as d
-from .keys import norm, words
+from .keys import mastering_only, norm, words
 
 PARENTS = {
     "Trance": {"Hard Trance", "Goa Trance", "Psy-Trance", "Progressive Trance", "Tech Trance"},
@@ -235,14 +235,102 @@ def pick_genre(group_results, rel, artist, history, preferred=None):
     return top[0], options, True, "toss-up"
 
 
+FEATURING = re.compile(r"feat\.?|featuring|ft\.?", re.I)
+
+
+def track_credit(track, rel, named):
+    """Who a track on a record is by: its own credit, else the record's. A record credited "A Feat. B" is named after the song B is on: another song on it, with
+    no credit of its own, is A's, unless the file names B too ("Follow Me!", on Jam & Spoon Feat. Plavka's Right In The Night, is Jam & Spoon's)."""
+    if track["artists"]:
+        return track["artists"]
+    arts = rel["artists"]
+    cut = next((i for i, a in enumerate(arts) if FEATURING.fullmatch((a.get("join") or "").strip())), None)
+    if cut is None or d.base_title(track["title"]) == d.base_title(rel["title"]) or any(tokens(a.get("anv") or a.get("name")) <= tokens(named or "") for a in arts[cut + 1:]):
+        return arts
+    return arts[:cut + 1]
+
+
 def option(t, rel, it):
     """One version on the record, named the way it would be written, for someone to choose by ear."""
-    base = credit(t["artists"] or rel["artists"]) if (t["artists"] or rel["artists"]) else it.get("artist", "")
+    base = credit(track_credit(t, rel, it.get("artist"))) if (t["artists"] or rel["artists"]) else it.get("artist", "")
     if norm(base) == "various":
         base = credit(t["artists"]) if t["artists"] else it.get("artist", "")
     title, artist = clean_title(t["title"], t.get("pos"), base)
     length = secs(t["dur"])
     return {"pos": t.get("pos") or "", "artist": artist, "title": title, "dur": t["dur"] or "", "gap": round(it["secs"] - length) if length and it["secs"] else None}
+
+
+SPECIAL = ("Promo", "White Label", "Test Pressing", "Mispress", "Misprint", "Unofficial Release")
+READ_BEFORE_GIVING_UP = 3  # pressings of a record read for the song before deciding the record doesn't have it
+ON_ANOTHER_PRESSING = 8  # pressings read when looking for a version at the file's length beyond the one looked at first
+FIRST_YEARS = 1  # pressings this many years after a record first came out still count as it: later ones are reissues (Polaris Dream's 2006 download names its cuts anew)
+SAME_LENGTH_S = 3  # a version on another pressing this close to the file's length is taken to be it
+OFF_BY_S = 20  # a version this far from the file's length is likely another edit of it (curate.MAX_GAP_S)
+JUST_A_CUT = re.compile(r"(?:original)?(?:(?:radio|single|short)(?:edit|version|cut|mix)|edit|cut)")  # (as norm writes them)
+
+
+def _pressings(rel, results):
+    """The record's other pressings from when it first came out, those likely to list lengths first: regular ones before promos and the like, CDs before vinyl,
+    older before newer. What the search found comes with the master's own list of every version. A reissue can name and cut a song its own way, and has
+    another sleeve: what's only on one isn't the record's."""
+    seen, found = {rel["id"]}, []
+    for r in results:
+        if r["id"] not in seen:
+            seen.add(r["id"])
+            formats = r.get("format") or []
+            found.append((any(x in formats for x in SPECIAL), "CD" not in formats, year_of(r), r["id"]))
+    if rel.get("master_id"):
+        for v in (d.get(f"/masters/{rel['master_id']}/versions", per_page=100) or {}).get("versions") or []:
+            if isinstance(v, dict) and isinstance(v.get("id"), int) and v["id"] not in seen:
+                seen.add(v["id"])
+                formats = str(v.get("format") or "")
+                found.append((any(x in formats for x in SPECIAL), "CD" not in (v.get("major_formats") or []), year_of(dict(year=str(v.get("released") or "")[:4])), v["id"]))
+    first = min([year_of(r) for r in results] + [year_of(rel)] + [year for _, _, year, _ in found])
+    return [rid for *_, year, rid in sorted(found) if year <= first + FIRST_YEARS]
+
+
+def on_another_pressing(rel, results, it, search_artist, search_title, mix):
+    """A version as long as the file on another pressing of the record, when the one looked at first has none: a radio edit is often only on the CD.
+    (that pressing, the track) or None. Two versions at that length could be either, unless they only name the same cut two ways ("Radio Edit", "Original
+    Radio Mix"): then it's called what most pressings call it."""
+    hits = []
+    for rid in _pressings(rel, results)[:ON_ANOTHER_PRESSING]:
+        got = d.get(f"/releases/{rid}")
+        if not got:
+            continue
+        c = d.cond_release(got)
+        for t in c["tracklist"]:
+            if t.get("type") not in (None, "track") or not same_title(t["title"], search_title) or (mix and not mix_matches(mix, t["title"])):
+                continue
+            arts = t["artists"] or c["artists"]
+            if search_artist and not artist_ok(search_artist, artists_text(arts)) and not artist_ok(it.get("artist", search_artist), artists_text(arts)):
+                continue
+            length = secs(t["dur"])
+            if length and abs(length - it["secs"]) <= SAME_LENGTH_S:
+                hits.append((c, t))
+    names = [norm(t["title"]) for _, t in hits]
+    if not hits or (len(set(names)) > 1 and not all(JUST_A_CUT.fullmatch(norm(paren(t["title"]))) for _, t in hits)):
+        return None
+    most = max(names, key=names.count)  # (the first of those listed most often, in the order the pressings were read)
+    return next(h for h in hits if norm(h[1]["title"]) == most)
+
+
+def _mix_on_an_earlier_record(earlier, it, search_artist, search_title, mix, most=4):
+    """The first of these records (each as (key, search results, the pressing read, its versions)) to list the mix on another of its pressings: CDs first, `most`
+    of them each. None if none does."""
+    for mkey, rs, read, _ in earlier:
+        first = min(year_of(r) for r in rs)
+        others = sorted((r for r in rs if r["id"] != read["id"] and year_of(r) <= first + FIRST_YEARS), key=lambda r: (any(x in (r.get("format") or []) for x in SPECIAL), "CD" not in (r.get("format") or []), year_of(r)))
+        for r in others[:most]:
+            got = d.get(f"/releases/{r['id']}")
+            if not got:
+                continue
+            c = d.cond_release(got)
+            tracks = [t for t in c["tracklist"] if t.get("type") in (None, "track") and same_title(t["title"], search_title)
+                      and (not search_artist or artist_ok(search_artist, artists_text(t["artists"] or c["artists"])) or artist_ok(it.get("artist", search_artist), artists_text(t["artists"] or c["artists"])))]
+            if any(mix_matches(mix, t["title"]) for t in tracks):
+                return mkey, rs, c, tracks
+    return None
 
 
 def listed_length(rel, pressings, title):
@@ -295,31 +383,35 @@ def resolve(it, history, library_keys):
         # read data from a regular pressing when one exists (promos/test pressings can differ); the
         # year still comes from the earliest pressing of any kind
         rs.sort(key=lambda r: (any(x in (r.get("format") or []) for x in special), year_of(r)))
-        rel = d.get(f"/releases/{rs[0]['id']}")
-        if not rel:
-            continue
-        c = d.cond_release(rel)
-        matches = []
-        for t in c["tracklist"]:
-            if t.get("type") not in (None, "track"):
+        for r in rs[:READ_BEFORE_GIVING_UP]:  # a pressing can write the title its own way ("Song - Mix" on a tape): the next is read before the record is given up
+            rel = d.get(f"/releases/{r['id']}")
+            if not rel:
                 continue
-            if not same_title(t["title"], st):
-                continue
-            arts = t["artists"] or c["artists"]
-            if sa and not artist_ok(sa, artists_text(arts)) and not artist_ok(it.get("artist", sa), artists_text(arts)):
-                continue
-            matches.append(t)
-        if matches:
-            fetched.append((mkey, rs, c, matches))
+            c = d.cond_release(rel)
+            matches = []
+            for t in c["tracklist"]:
+                if t.get("type") not in (None, "track"):
+                    continue
+                if not same_title(t["title"], st):
+                    continue
+                arts = t["artists"] or c["artists"]
+                if sa and not artist_ok(sa, artists_text(arts)) and not artist_ok(it.get("artist", sa), artists_text(arts)):
+                    continue
+                matches.append(t)
+            if matches:
+                fetched.append((mkey, rs, c, matches))
+                break
     if not fetched:
         out["reasons"].append("artist found on Discogs, but not this track")
         out["candidates"] = [r["title"] for r in results[:5]]
         return out
 
-    mix = it.get("mix")
+    mix = None if mastering_only(it.get("mix")) else it.get("mix")  # a remaster is the same recording: no record names it
     chosen_group = fetched[0]
     if mix:
         hit = next((g for g in fetched if any(mix_matches(mix, t["title"]) for t in g[3])), None)
+        if hit and hit is not fetched[0]:  # a later record has the mix: an earlier one may too, on another of its pressings (the CD of a single often has the radio edit its tape lacks)
+            hit = _mix_on_an_earlier_record(fetched[:fetched.index(hit)], it, sa, st, mix) or hit
         if not hit:
             # the named mix may sit on another pressing or a later record: look further (bounded)
             extra_fetches = 0
@@ -343,8 +435,7 @@ def resolve(it, history, library_keys):
         if hit:
             chosen_group = hit
     mkey, rs, rel, versions = chosen_group
-    out["options"] = [option(t, rel, it) for t in versions]
-    track, how, probable, mix_conflict = None, None, None, False
+    track, how, probable, mix_conflict, close = None, None, None, False, []
     if mix:
         mm = [t for t in versions if mix_matches(mix, t["title"])]
         if len(mm) == 1:
@@ -368,6 +459,15 @@ def resolve(it, history, library_keys):
             track = close[0]
             how = "length matches" + (f" (file says '{mix}')" if mix_conflict else "")
             mix_conflict = False
+    off = bool(track and secs(track["dur"]) and abs(it["secs"] - secs(track["dur"])) > OFF_BY_S)
+    if it.get("secs") and not mix_conflict and len(close) < 2 and (not track or off):  # this pressing has no version at the file's length: another may
+        other = on_another_pressing(rel, rs, it, sa, st, mix)
+        if other:
+            rel, track = other
+            versions = [t for t in rel["tracklist"] if t.get("type") in (None, "track") and same_title(t["title"], st)]
+            label = " ".join(x for x in ((rel["labels"] or [{}])[0].get("name"), (rel["labels"] or [{}])[0].get("catno")) if x)
+            how = f"length matches {track['title']} on another pressing" + (f" ({label})" if label else "")
+    out["options"] = [option(t, rel, it) for t in versions]
     if not track:
         unmixed = [t for t in versions if not paren(t["title"])]
         probable = unmixed[0]["title"] if (len(unmixed) == 1 and not mix) else None
@@ -387,7 +487,7 @@ def resolve(it, history, library_keys):
     out["release_title"] = rel["title"]
     out["labels"] = "; ".join(f"{l['name']} {l['catno']}" for l in rel["labels"][:2])
     years = [year_of(r) for r in rs if year_of(r) < 9999]
-    year = min(years) if years else (rel.get("year") or 0)
+    year = min(years) if years else (rel.get("year") or 0)  # (for a version found on another pressing too: only some pressings are read for it, and a reissue can list a length the first one doesn't)
     out["year"] = year
     if not year:
         out["status"] = "review"
@@ -395,7 +495,7 @@ def resolve(it, history, library_keys):
     album, album_why = album_for(rel)
     out["album"], out["album_why"] = album, album_why
 
-    base_artist = credit(track["artists"] if (track and track["artists"]) else rel["artists"]) if rel["artists"] else it.get("artist", "")
+    base_artist = credit(track_credit(track or versions[0], rel, it.get("artist"))) if rel["artists"] else it.get("artist", "")
     if norm(base_artist) == "various":
         base_artist = credit(track["artists"]) if track and track["artists"] else it.get("artist", "")
     t_title = track["title"] if track else (versions[0]["title"])

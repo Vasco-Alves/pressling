@@ -138,6 +138,9 @@ class NamesAndVersions(unittest.TestCase):
 
     def test_the_file_name_curate_reads_best(self):
         self.assertEqual(bring.file_name(dict(SONG, artists=["A", "B"], name="Song - X Remix")), "A & B - Song (X Remix)")
+        self.assertEqual(bring.as_title("Can You Feel the Love Tonight - Extended Version [Remastered]"), "Can You Feel the Love Tonight (Extended Version) [Remastered]",
+                         "a bracket inside a bracket reads as a name cut short")
+        self.assertEqual(bring.as_title("Goldener Raver (1995 Remix) - Rave Mix"), "Goldener Raver (1995 Remix) (Rave Mix)")
         self.assertEqual(bring.file_name(dict(SONG, artists=["AC/DC"], name="Up - Down")), "AC-DC - Up - Down")
         self.assertLessEqual(len(bring.file_name(dict(SONG, name="Long " * 80))), bring.LONGEST_NAME)
 
@@ -459,6 +462,26 @@ class WhatsKeptForCurate(unittest.TestCase):
         found = dict(year=1995, title="Astrosyn", options=[dict(title="Astrosyn"), dict(title="Astrosyn (Club Mix)")])
         self.assertEqual(year("Astrosyn (Timo Maas Remix)", dict(released="2011-02-01", year="2011"), found), "2011", "the record doesn't have this mix: its year says nothing")
         self.assertEqual(year("Astrosyn (Club Mix)", dict(released="2011-02-01", year="2011"), found), "1995")
+        found = dict(year=1994, title="Everybody On The Floor (Radio Edit)", options=[dict(title="Everybody On The Floor (Radio Edit)")])
+        self.assertEqual(year("Everybody on the Floor (Pump It) (Radio Edit)", dict(released="2011-04-25", year="1995"), found), "1994", "what only adds to its name isn't a version")
+
+    def test_a_singles_title_is_no_album(self):
+        entry = dict(url="https://www.youtube.com/watch?v=AAAAAAAAAAA", artists=["Nu Love"], title="Can You Feel the Love Tonight")
+        self.assertEqual(bring.official_tags(entry, dict(title="Can You Feel the Love Tonight", album="Can You Feel the Love Tonight / Agony"))["album"], "", "named after its songs")
+        entry = dict(entry, artists=["Jam & Spoon"], title="Follow Me")
+        self.assertEqual(bring.official_tags(entry, dict(title="Follow Me", album="Right in the Night (Fall in Love with Music)"), kind="single")["album"], "",
+                         "a B-side's single is named after the A-side")
+        self.assertEqual(bring.official_tags(entry, dict(title="Follow Me", album="Tripomatic Fairytales 2001"))["album"], "Tripomatic Fairytales 2001")
+
+    def test_a_compilation_is_no_album_when_discogs_has_the_songs_own_record(self):
+        entry = dict(url="https://www.youtube.com/watch?v=AAAAAAAAAAA", artists=["Push"], title="Universal Nation")
+        details = dict(title="Universal Nation", album="Trance Top 1000 - The Best Of", released="2010-12-17", year="2003")
+        record = dict(status="review", release=188787, options=[dict(title="Universal Nation (Radio Edit)")], album="", album_why="Discogs says single",
+                      cover_url="https://i.discogs.com/x.jpg", year=1998, title="Universal Nation")
+        tags = bring.official_tags(entry, details, record, kind="compilation")
+        self.assertEqual((tags["album"], tags["cover_url"], tags["year"]), ("", "https://i.discogs.com/x.jpg", "1998"), "the record's album and cover")
+        tags = bring.official_tags(entry, details, dict(status="notfound"), kind="compilation")
+        self.assertEqual((tags["album"], tags["cover_url"]), ("Trance Top 1000 - The Best Of", "https://i.ytimg.com/vi/AAAAAAAAAAA/maxresdefault.jpg"), "with nothing else to go by, the one it's on")
 
     def test_one_brought_by_0_1_18_has_its_upload_read_again(self):
         yt = FakeYouTube(uploads={"AAAAAAAAAAA": (461, official("Life Is Too Short", "Kai Tracid"))})
@@ -586,6 +609,35 @@ class CuratingWhatWasBrought(WithDiscogs):
         collection.refresh()
         self.assertEqual(set(collection.brought_links().values()), {next(s["id"] for s in collection.songs.values() if s["area"] == "library" and s["title"] == "DREAM")},
                          "so the playlists that stream it count your copy")
+
+    def test_one_only_named_like_a_song_of_yours_and_sounding_different_goes_in(self):
+        self.song("Euro House", name="Tokyo Ghetto Pussy - To Another Galaxy (Galaxy Mix)", notes="")
+        self.fake.add("Tokyo Ghetto Pussy", "Disco 2001", [("1", "To Another Galaxy", LENGTH), ("2", "Other", "4:00")], styles=("Euro House",), year=1995, descriptions=("Album",))
+        self.brought("Tokyo Ghetto Pussy - To Another Galaxy", ["Tokyo Ghetto Pussy"], dict(title="To Another Galaxy", artists=["Tokyo Ghetto Pussy"], album="Disco 2001", released="2011-04-25"))
+        with mock.patch("music_curator.samerec.same_recording", return_value=(False, dict(how="no match"))):
+            _, done = self.run_it()
+        self.assertEqual(done["added"], 1)
+        row = self.log_rows()[-1]
+        self.assertEqual((row["title"], row["album"], row["year"]), ("To Another Galaxy", "Disco 2001", "1995"))
+        self.assertIn("not the same recording as your Tokyo Ghetto Pussy - To Another Galaxy (Galaxy Mix) (by their sound)", row["notes"])
+
+    def test_one_that_couldnt_be_compared_still_waits(self):
+        self.song("Euro House", name="Tokyo Ghetto Pussy - To Another Galaxy (Galaxy Mix)", notes="")
+        self.fake.add("Tokyo Ghetto Pussy", "Disco 2001", [("1", "To Another Galaxy", LENGTH)], styles=("Euro House",), year=1995, descriptions=("Album",))
+        self.brought("Tokyo Ghetto Pussy - To Another Galaxy", ["Tokyo Ghetto Pussy"], dict(title="To Another Galaxy", artists=["Tokyo Ghetto Pussy"], album="Disco 2001", released="2011-04-25"))
+        with mock.patch("music_curator.samerec.same_recording", side_effect=OSError("no ffmpeg")):
+            _, done = self.run_it()
+        self.assertEqual(done["added"], 0)
+        self.assertIn("probably already in your library", self.waiting()[KEY.format("Tokyo Ghetto Pussy - To Another Galaxy")]["why"])
+
+    def test_a_singles_title_isnt_the_album_of_a_b_side_on_it(self):
+        self.fake.add("Jam", "Right In The Night", [("A1", "Right In The Night", "6:05"), ("B1", "Follow Me", "12:28")], styles=("Trance",), year=1993)
+        self.brought("Jam - Follow Me", ["Jam"], dict(title="Follow Me", artists=["Jam"], album="Right in the Night", released="1993-01-01"))
+        _, done = self.run_it()
+        self.assertEqual(done["added"], 1)
+        row = self.log_rows()[-1]
+        self.assertEqual((row["title"], row["album"]), ("Follow Me", ""))
+        self.assertIn("the official upload of a song brought from Spotify", row["notes"])
 
     def test_with_nothing_to_say_its_genre_it_waits_as_before(self):
         self.brought("Anor - S4VE", ["Anor"], dict(title="S4VE", artists=["Anor"], album="S4VE", released="2025-08-08"), playlists=("Nowhere",))

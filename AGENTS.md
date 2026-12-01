@@ -215,9 +215,10 @@ The songs in the person's Spotify playlists that they don't have as files can be
 - Only an official upload is taken: one that names the song, its artist and its version, and is as long as Spotify's to within 3 s. A song with none is left, with the reason, and looked for again after a month. Never fetch such a song some other way unless the person asks: a fan upload can be sped up, cut or another mix.
 - A song in the library that was brought from Spotify is linked to its Spotify track through `brought.json` and the log, whatever it's called. Its playlists play it, Check Spotify and Send to Spotify count Spotify's own copy as the song being there, and Add to Spotify says "Spotify's own copy is in it". Don't put such a song on the to-do for a playlist that already streams it: that would put it in twice.
 - Each song is fetched once: `brought.json`, next to the log, remembers it by its Spotify track (by its name and length in a playlist kept by an older Pressling), whatever became of it, along with what its official upload says about its release.
-- Curate looks a brought song up on Discogs like any download. When Discogs doesn't have it, lists another cut, or has it only on a compilation, Curate adds it from its official upload instead: Spotify's credit spelled as the release spells it, the release's title, album (none for a single) and release year, the upload as its link, and the release's art. The log's notes say so ("the official upload of a song brought from Spotify"). In **After Curate**, check these as well:
+- Curate looks a brought song up on Discogs like any download. Spotify's names say things no record does, and Curate reads past them: "Remastered" (the record's recording, remastered: the notes say so), a remix's year when the record is from that year ("Goldener Raver (1995 Remix) (Rave Mix)" is the Rave Mix of the 1995 single), and a cut only a record's other pressing lists (Push's Universal Nation at 3:46 is the Radio Edit of the CD maxi-single, not on the 12-inch).
+- When Discogs doesn't have it, lists another cut, or has it only on a compilation, Curate adds it from its official upload instead: Spotify's credit spelled as the release spells it, the release's title, album and release year, the upload as its link, and the release's art. There's no album when the release is a single: named after the song, after its songs ("Song / Other Song"), or a single Discogs knows by that title (a B-side's single is named after the A-side). A compilation's title and art go when Discogs has the song's own record: that record's album and cover are the song's. The log's notes say so ("the official upload of a song brought from Spotify"). In **After Curate**, check these as well:
   - The year: Curate takes the earliest of the release date, a year in the title (not a remaster's), the Discogs record it found when that lists the very mix, and the copyright line (not for a rework). A remix no record lists keeps its upload's date, which can be a reissue's: look for the original on Discogs under the upload's album name (Gigi D'Agostino's Tanzen Vision remix came out on Tecno Fes in 2000, though its upload is a 2016 reissue).
-  - A brought song the lookup takes for one already in the library is compared by its sound: the very same recording waits on To check as "The same recording as your …" (nothing to add; the person can mark it Not worth keeping), and its Spotify track then counts the library copy.
+  - A brought song the lookup takes for one already in the library is compared by its sound: the very same recording waits on To check as "The same recording as your …" (nothing to add; the person can mark it Not worth keeping), and its Spotify track then counts the library copy. One only named like a song of yours ("To Another Galaxy" beside your "To Another Galaxy (Galaxy Mix)") that sounds different goes in as the record has it, noted "not the same recording as your …".
   - A name Discogs spells otherwise (a remastered mix, say) can be written again in the record's words, as long as the fingerprint matches its video.
   - The genre is a guess when the notes say "the genre is a guess from the playlist it came from": the person picks it on the page.
 
@@ -289,6 +290,17 @@ JSON-aware tool: if it stops being valid JSON, the page refuses to save answers 
   Discogs. Searches now try the title as written, then as records write it (`discogs.spellings`).
 - **Pressings without lengths.** A vinyl often lists no lengths and its CD does. With no length to go by, a 90-second
   clip passed for the whole song; `resolve` now takes the length from the master or another pressing.
+- **Cuts only one pressing lists.** A radio edit is often only on the CD single. When the pressing read first has no
+  version at the file's length, `resolve` reads up to 8 more of the record's pressings (CDs first) for one within 3 s,
+  and takes it when they agree on one (names that only say the same cut two ways, "Radio Edit" and "Original Radio
+  Mix", count as one: the name most pressings give wins). A record whose first pressing writes the title its own way
+  ("Song - Pump It" on a tape) gets two more pressings read before it's given up, and a mix found on a later record is
+  looked for on an earlier one's other pressings first (Tokyo Ghetto Pussy's radio edit is on the 1994 CD single).
+  Only pressings from the record's first year or the next count: a reissue names and cuts songs its own way (Polaris
+  Dream's 2006 download calls its 4:53 cut the Radio Version), and the year stays the record's.
+- **B-sides of singles featuring someone.** Discogs often credits only the record: "Jam & Spoon Feat. Plavka". The
+  featured singer belongs to the song the record is named after; another song on it with no credit of its own is
+  credited without them, unless the file names them too.
 - **Popular artists.** The first pass fetches only the 3 earliest masters; artists with many releases can hide
   the right record. `scan` looks wider.
 - **Uploader junk.** YouTube channel names end up as the artist tag; video titles carry "(Acid 1996)",

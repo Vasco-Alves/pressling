@@ -13,7 +13,7 @@ import subprocess
 import sys
 import unicodedata
 
-from .keys import norm
+from .keys import dated_only, mastering_only, norm
 from .library import AUDIO
 from .tagwriter import KINDS, path_key, written_sources
 
@@ -63,6 +63,15 @@ def first_artist(artist):
             artist = " ".join(words[:i])
             break
     return re.split(r"\s+(?:feat\.?|ft\.?|featuring|vs\.?)\s+|\s+&\s+", artist, flags=re.I)[0]
+
+
+def without_notes(title):
+    """A title without what it says in brackets, the inner ones first: "Song (Extended Version [Remastered])" is "Song"."""
+    while True:
+        shorter = re.sub(r"\s*[\(\[][^()\[\]]*[\)\]]", "", title)
+        if shorter == title:
+            return title.strip()
+        title = shorter
 
 
 def split_name(s):
@@ -150,8 +159,10 @@ def parse(base, tags):
             genre = genre or x
             extra.remove(x)
     search_artist = first_artist(artist)
-    search_title = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", title).strip()
-    mix = next((note for note in re.findall(r"\(([^()]*)\)", title) if MIX_WORDS.search(note)), None)  # "(feat. X) (Y Remix)": the mix isn't always the first note
+    search_title = without_notes(title)
+    notes = [piece.strip() for note in re.findall(r"\(([^()]*)\)", title) for piece in re.split(r"[\[\]]", note) if piece.strip()]  # "(Extended Version [Remastered])" says two things
+    mixes = [note for note in notes if MIX_WORDS.search(note) and not mastering_only(note)]  # "(feat. X) (Y Remix)": the mix isn't always the first note. A remaster is the same recording
+    mix = next((note for note in mixes if not dated_only(note)), mixes[0] if mixes else None)  # "(1995 Remix) (Rave Mix)": the Rave Mix is the one a record names
     return dict(artist=artist, title=title, search_artist=search_artist, search_title=search_title,
                 mix=mix, year_hint=year, genre_hint=genre, extra=extra, uploader=uploader, alt_title=alt_title)
 

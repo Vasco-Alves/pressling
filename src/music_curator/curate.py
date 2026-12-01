@@ -27,7 +27,7 @@ import time
 import urllib.error
 import urllib.parse
 
-from . import apply, config, discogs, folders, fpcompare, games, genres, parse, resolve, saving, tagwriter, videos, webapp
+from . import apply, config, discogs, folders, fpcompare, games, genres, keys, parse, resolve, saving, tagwriter, videos, webapp
 
 MAX_GAP_S = 20  # how far a file's length may be from the record's. Past it the file may be another edit (on a real library, the first wrong match came at 55 s)
 DECODE_TIMEOUT_S = 120  # a song takes about a second to play through
@@ -112,7 +112,13 @@ class _OneAtATime:
 def name_notes(title):
     """What a file's title says in brackets, other than who's featured or a browser's copy number: "(Slowed)", "[Acid Mix]".
     A note with a dash in it says two things, and each has to be true: "(Future Breeze Mix - Edit)" is that mix, and an edit of it."""
-    notes = [n.strip() for n in re.findall(r"[(\[]([^()\[\]]*)[)\]]", title or "")]
+    notes, title = [], title or ""
+    while True:  # the inner ones first: "(Extended Version [Remastered])" says both
+        inner = re.findall(r"[(\[]([^()\[\]]*)[)\]]", title)
+        if not inner:
+            break
+        notes += [n.strip() for n in inner]
+        title = re.sub(r"[(\[][^()\[\]]*[)\]]", " ", title)
     notes += [piece.strip() for n in notes if " - " in n for piece in n.split(" - ")]
     return [n for n in notes if n and not n.isdigit() and not re.match(r"(?:feat|ft|featuring)\b", n, re.I)]
 
@@ -187,9 +193,11 @@ def judge(item, found):
         return "The record lists several versions and not all of them have a length, so the length can't settle which this is."
     if gap is not None and abs(gap) > MAX_GAP_S:
         return f"Your file is {_span(abs(gap))} {'longer' if gap > 0 else 'shorter'} than the record lists, so it could be a different version."
-    notes = [*name_notes(item.get("title")), *(item.get("extra") or []), *(item.get("noted") or [])]  # "(Slowed)", "- Slowed", or said in a reading of the name that didn't work
+    notes = [n for n in (*name_notes(item.get("title")), *(item.get("extra") or []), *(item.get("noted") or [])) if not keys.mastering_only(n)]  # "(Slowed)", "- Slowed", or said in a reading of the name that didn't work. A remaster is the same recording
+    listed = {resolve.plain(n) for n in name_notes(title)}  # all the record says in brackets: "Everybody On The Floor (Pump It) (Radio Edit)" says "Pump It" too
     for note in notes:
-        if not resolve.mix_matches(note, title):
+        dated = keys.dated_only(note)
+        if not resolve.mix_matches(note, title) and resolve.plain(note) not in listed and not (dated and pressed and abs(dated - pressed) <= 1):  # "(1995 Remix)" on a record from 1995: that's the remix the record is
             return f'Your file says "{note}", and the record doesn\'t list that.'
     if (how.startswith("only version") or "share this exact title" in how) and resolve.paren(title) and not notes:
         return f'The record only lists "{title}", and your file doesn\'t name a mix.'
@@ -285,6 +293,31 @@ def lookup(item, history, library_keys):
     return item, found
 
 
+def release_kind(title, artist, compilations=False):
+    """What Discogs says a release is, by its title and who made it: "single" (its title isn't a song's album: a B-side's single is named after the A-side),
+    "compilation", or "" for an album or EP, or a release Discogs doesn't know. Whether it's somebody else's compilation is only asked with `compilations`."""
+    want = resolve.d.base_title(title)
+    if not want:
+        return ""
+    named = lambda r: (r.get("title") or "").split(" - ", 1)[-1]  # noqa: E731  ("Artist - Title")
+    try:
+        theirs = [r for r in discogs.search(artist=artist, release_title=title) if resolve.artist_ok(artist, resolve.result_artist(r))] if artist else []
+        same = [r for r in theirs if resolve.norm(named(r)) == resolve.norm(title)] or [r for r in theirs if resolve.d.base_title(named(r)) == want]
+        if same:
+            first = min(same, key=lambda r: (any(x in (r.get("format") or []) for x in resolve.SPECIAL), resolve.year_of(r)))
+            if discogs.is_comp(first.get("format")):
+                return "compilation"
+            rel = discogs.get(f"/releases/{first['id']}")
+            return "single" if rel and not resolve.album_for(discogs.cond_release(rel))[0] else ""
+        if compilations:
+            others = [r for r in discogs.search(release_title=title) if resolve.d.base_title(named(r)) == want]
+            if others and all(resolve.result_artist(r) == "Various" or discogs.is_comp(r.get("format")) for r in others):
+                return "compilation"
+    except Exception:  # noqa: BLE001  what Discogs can't say just now is only a release it doesn't know
+        return ""
+    return ""
+
+
 def fetch_cover(url, folder):
     """Save a record's cover (or a game's, from its Wikipedia page) and return the file, or "" if there isn't a usable one: no cover beats a broken one."""
     host = urllib.parse.urlsplit(url or "").hostname or ""
@@ -305,6 +338,11 @@ def fetch_cover(url, folder):
     except Exception:  # noqa: BLE001  a song is never held up by its cover
         return ""
     return path
+
+
+def _yours(found):
+    """The song of yours a lookup says this one already is, from its reasons ("" if none)."""
+    return next((m[2] for m in (re.match(r"(probably )?already in library: (.+)$", r) for r in found.get("reasons") or []) if m), "")
 
 
 def _versions_to_pick(found):
@@ -489,13 +527,18 @@ class Run:
         used, found = lookup(item, self.history, self.library_keys)
         self.looked += 1
         why = judge(used, found)
-        if not said and found.get("status") == "dup":
-            entry = self._brought(item)
-            if entry and self._brought_again(key, item, found, entry) is not None:
+        entry = None if said else self._brought(item)
+        if entry and found.get("status") == "dup":
+            heard = self._brought_again(key, item, found, entry)
+            if heard:
                 return True
-        elif not said and (why or "Compilation" in (found.get("album_why") or "")):
-            entry = self._brought(item)
-            if entry and self._as_brought(key, item, found, why, entry) is not None:
+            reasons = found.get("reasons") or []
+            if heard is False and reasons and all(r.startswith("probably already in library: ") for r in reasons) and used.get("search_artist"):  # only its name is like one of yours, and by its sound it's another recording: the record says what it is
+                mine = os.path.splitext(os.path.basename(_yours(found)))[0]
+                found = dict(found, status="ready", reasons=[], notes=[*(found.get("notes") or []), f"not the same recording as your {mine} (by their sound)"])
+                why = judge(used, found)
+        if entry and found.get("status") != "dup" and (why or "Compilation" in (found.get("album_why") or "")):
+            if self._as_brought(key, item, found, why, entry) is not None:
                 return True
         if why:
             self.hold(key, f'You said "{said}". {why}' if said else why, found, said=said, audio=self._compare(key, used, found))
@@ -504,7 +547,9 @@ class Run:
         gap = found.get("dur_diff")
         length = "no length on the record" if gap is None else "length matches the record" if abs(gap) <= 1 else f"length within {abs(gap)} s of the record"
         toss = "genre toss-up: " + " / ".join(found["genre_options"]) if found.get("toss_up") else ""
-        if self.add(key, item, found, [f"{AUTO_NOTE}: {how}, {length}", *found.get("notes", []), toss], said):
+        remastered = next((n for n in (*name_notes(used.get("title")), *(used.get("extra") or [])) if keys.mastering_only(n)), "")
+        remaster = f'the record\'s recording, remastered ("{remastered}" in its name)' if remastered else ""
+        if self.add(key, item, found, [f"{AUTO_NOTE}: {how}, {length}", remaster, *found.get("notes", []), toss], said):
             if not toss:
                 self.history.setdefault(resolve.norm(found["artist"]), found["genre"])  # a genre nobody has judged doesn't decide the next song's
             return True
@@ -534,6 +579,9 @@ class Run:
         tags = bring.official_tags(entry, details, found)
         if not why and resolve.d.base_title(tags["album"]) == resolve.d.base_title(found.get("album") or ""):  # the compilation is where its upload is from: the record says it all
             return None
+        kind = release_kind(tags["album"], (bring.credit_of(entry) or details.get("artists") or [""])[0], compilations=bring.own_record(found, tags["title"])) if tags["album"] else ""
+        if kind:  # a single's title, or a compilation's when Discogs has the song's own record, isn't the song's album
+            tags = bring.official_tags(entry, details, found, kind)
         genres, whence = self._genres_for(found, entry)
         if not genres or not tags["artist"] or not tags["title"]:
             return None
@@ -550,10 +598,10 @@ class Run:
 
     def _brought_again(self, key, item, found, entry):
         """A song Bring to local fetched that the lookup takes for one already in your library. If they're the very same recording, by their sound, that's noted
-        with its Spotify track, so the playlists that stream it know your copy is that song, and it waits as a copy of yours. None: they sound different, or
-        couldn't be compared, and it waits the usual way, for you to say what it is."""
+        with its Spotify track, so the playlists that stream it know your copy is that song, and it waits as a copy of yours (True). False: they sound different.
+        None: they couldn't be compared. Either way it's not dealt with here."""
         from . import bring, samerec
-        mine = next((m[2] for m in (re.match(r"(probably )?already in library: (.+)$", r) for r in found.get("reasons") or []) if m), "")
+        mine = _yours(found)
         if not mine or not os.path.isfile(mine):
             return None
         try:
@@ -562,7 +610,7 @@ class Run:
         except Exception:  # noqa: BLE001  comparing is extra: without it, the song waits as it always did
             return None
         if not same:
-            return None
+            return False
         if not self.dry:
             bring.mark_same(self.paths, entry["id"], mine)
         self.hold(key, f"The same recording as your {os.path.splitext(os.path.basename(mine))[0]} (by their sound), so it isn't added again. "

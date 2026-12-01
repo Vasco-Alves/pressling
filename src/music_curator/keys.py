@@ -10,6 +10,7 @@ read without theirs, the way those are often written: "Ελένη" is ΕΛΕΝΗ
 as е as often as not.
 """
 import functools
+import re
 import unicodedata
 
 WRITTEN_WITHOUT = ("LATIN", "GREEK", "HEBREW", "ARABIC")  # alphabets whose marks are accents or points that writing often leaves off
@@ -68,4 +69,21 @@ def plain(s):
 def words(s):
     """The words of a name, each as its key: "Three 'N One" is three, n, one."""
     return "".join(c if counts(c) else " " for c in _plain(s)).split()
+
+
+_YEAR = r"(?:19|20)\d\d"
+_MASTERED = re.compile(rf"(?:{_YEAR})?(?:digital(?:ly)?)?remaster(?:ed)?(?:version|edition)?(?:{_YEAR})?(?:version|edition)?")
+_DATED = re.compile(rf"({_YEAR})(?:re)?(?:mix|version|edit|work)|(?:re)?(?:mix|version|edit|work)({_YEAR})")
+
+
+def mastering_only(note):
+    """Does a note in a name only say the recording was remastered? "Remastered", "2013 Remaster", "Remastered 2011", "Digitally Remastered": that's the same
+    recording, not another version, and no record lists it as one."""
+    return bool(_MASTERED.fullmatch(norm(note or "")))
+
+
+def dated_only(note):
+    """The year of a note that says no more than when a version was made: "1995 Remix", "Remix 2000", "2011 Version". None for one that says more: "1995 Rave Mix"."""
+    m = _DATED.fullmatch(norm(note or ""))
+    return int(m[1] or m[2]) if m else None
 

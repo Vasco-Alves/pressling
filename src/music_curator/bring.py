@@ -310,10 +310,15 @@ def upload_for(song, yt=None):
 
 
 def as_title(name):
-    """A title with its version in brackets, the way your library writes one: Spotify's "Song - X Remix" is "Song (X Remix)"."""
+    """A title with its version in brackets, the way your library writes one: Spotify's "Song - X Remix" is "Song (X Remix)", and "Song - Extended Version [Remastered]"
+    is "Song (Extended Version) [Remastered]": one bracket inside another reads as a name cut short."""
     name = name or ""
     m = spotify.VERSION_TAIL.search(name)
-    return f"{name[:m.start()].rstrip()} ({name[m.start():].strip(' -')})" if m else name
+    if not m:
+        return name
+    tail = name[m.start():].strip(" -")
+    version, more = re.sub(r"\s*[(\[][^)\]]*[)\]]", "", tail).strip(), "".join(f" {x}" for x in re.findall(r"[(\[][^)\]]*[)\]]", tail))
+    return name[:m.start()].rstrip() + (f" ({version})" if version else "") + more
 
 
 def file_name(song):
@@ -354,20 +359,26 @@ def official_details(entry, yt=None):
 
 GENERIC_PART = re.compile(r"(?:19|20)\d\d|remaster(?:ed)?|original|extended|radio|single|club|fulllength|album|short|long|mix|version|edit|cut")  # (as keys.plain writes them)
 NEWER = re.compile(r"re-?work|remake|\bvip\b|re-?edit|bootleg", re.I)  # a version made later than the song: the copyright line can be the song's, not this version's
+VERSION_WORD = re.compile(r"mix|edit|version|dub|work|vip|extended|instrumental|vocal|bootleg|cut|rmx|remaster")  # (as keys.plain writes them)
+
+
+def _versions(title):
+    """What a title says about its version, without what only adds to its name: "Everybody on the Floor (Pump It) (Radio Edit)" says "radioedit"."""
+    return {w for w in _version(title)[1] if VERSION_WORD.search(w)}
 
 
 def _a_mix(title):
     """Does the title name a particular mix, rather than only how the song was cut or mastered? "(Hardtrance 1997 Mix)" does; "(Remastered Original Mix)" doesn't."""
-    return any(GENERIC_PART.sub("", w) for w in _version(title)[1])
+    return any(GENERIC_PART.sub("", w) for w in _versions(title))
 
 
 def _on_the_record(found, title):
-    """Is the record Discogs found for a brought song that very song, in that very mix if the title names one?"""
+    """Is the record Discogs found for a brought song that very song, in that very mix if the title names one? A remaster is the same recording."""
     if not found or not found.get("year"):
         return False
     tracks = [o.get("title") or "" for o in found.get("options") or [] if isinstance(o, dict)] or [found.get("title") or ""]
-    base, said = _version(title)
-    return any(_version(t)[0] == base and (not _a_mix(title) or _version(t)[1] == said) for t in tracks)
+    base, said = _version(title)[0], {w for w in _versions(title) if not keys.mastering_only(w)}
+    return any(_version(t)[0] == base and (not _a_mix(title) or {w for w in _versions(t) if not keys.mastering_only(w)} == said) for t in tracks)
 
 
 def original_year(title, details, found=None):
@@ -385,17 +396,28 @@ def original_year(title, details, found=None):
     return str(min(years)) if years else ""
 
 
-def official_tags(entry, details, found=None):
+def official_tags(entry, details, found=None, kind=""):
     """The tags a brought song goes in with when its official upload is what there is to go by: credited as on Spotify, titled as its release has it, the release's
-    album unless it's a single (named after the song), and the year it first came out (original_year). The link is the upload, and the cover its art."""
+    album unless it's a single, and the year it first came out (original_year). The link is the upload, and the cover its art.
+    `kind` is what Discogs says that release is (curate.release_kind). A single is named after a song (this one, or the A-side of a B-side's), or after its songs
+    ("Song / Other Song"), so it's no album. A compilation isn't the song's album either when Discogs has the song's own record with this very version on it
+    (`found`): that record's album and cover are the song's. A mix no record of the song's own has may well be from the compilation."""
     title = as_title(details.get("title") or entry.get("title") or "")
     album = str(details.get("album") or "")
-    if not album or _version(album)[0] == _version(title)[0]:
+    cover = f"https://i.ytimg.com/vi/{entry['url'][-11:]}/maxresdefault.jpg"
+    if not album or _version(album)[0] == _version(title)[0] or _version(title)[0] in (_version(part)[0] for part in album.split(" / ")) or kind == "single":
         album = ""
+    elif kind == "compilation" and own_record(found, title):
+        album, cover = found.get("album") or "", found.get("cover_url") or cover
     spelled = {keys.plain(a): a for a in details.get("artists") or [] if isinstance(a, str) and a.strip()}  # Spotify's credit, each name as the release spells it: "GIGI D'AGOSTINO" is Gigi D'Agostino
     credit = [spelled.get(keys.plain(a), a) for a in credit_of(entry)] or list(spelled.values())
-    return dict(artist=" & ".join(credit), title=title, album=album, year=original_year(title, details, found), discogs=entry["url"],
-                cover_url=f"https://i.ytimg.com/vi/{entry['url'][-11:]}/maxresdefault.jpg")
+    return dict(artist=" & ".join(credit), title=title, album=album, year=original_year(title, details, found), discogs=entry["url"], cover_url=cover)
+
+
+def own_record(found, title):
+    """Did the lookup find the song's own record, a pressing of its own rather than a compilation, with this very version of it (whatever it couldn't settle)?"""
+    return bool(found and found.get("release") and found.get("status") in ("ready", "review") and found.get("options") and "Compilation" not in (found.get("album_why") or "")
+                and _on_the_record(found, title))
 
 
 def mark_same(paths, song_id, path):

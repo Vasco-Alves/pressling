@@ -18,7 +18,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import _no_real_settings  # noqa: E402,E702,F401  first of all: keeps the tests away from your own settings, music and token
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
-from music_curator import apply, better_copies, cli, config, curate, discogs, fpdrift, library, parse, resolve, samerec, tagwriter, videos, webapp  # noqa: E402
+from music_curator import apply, better_copies, cli, config, curate, discogs, fpdrift, keys, library, parse, resolve, samerec, tagwriter, videos, webapp  # noqa: E402
 from test_apply import Base  # noqa: E402
 from test_webapp import JPEG, write_mp3  # noqa: E402
 
@@ -35,15 +35,22 @@ class FakeDiscogs:
     def __init__(self):
         self.releases, self.calls, self.errors, self.images = {}, [], [], []
 
-    def add(self, artist, title, tracks, styles=("Acid",), year=1996, descriptions=("12\"",), image=True):
-        """tracks: [(position, title, length)]"""
+    def add(self, artist, title, tracks, styles=("Acid",), year=1996, descriptions=("12\"",), image=True, master=0, medium="", featuring="", found_by=()):
+        """tracks: [(position, title, length)]. master: the master it's a pressing of. medium: "CD" for a CD (its search result says so too). featuring: who the record
+        credits after "Feat.". found_by: other titles the search finds it by, as Discogs' search finds pressings that write a title their own way."""
         rid = len(self.releases) + 1
+        artists = [dict(name=artist, anv="", join="Feat." if featuring else "", id=rid)] + ([dict(name=featuring, anv="", join="", id=rid + 1000)] if featuring else [])
         self.releases[rid] = dict(
-            id=rid, title=title, artists=[dict(name=artist, anv="", join="", id=rid)], year=year, released=str(year), country="UK", genres=["Electronic"], styles=list(styles),
-            formats=[dict(name="Vinyl", qty="1", descriptions=list(descriptions))], labels=[dict(name="Label", catno=f"L{rid}")], master_id=0, uri="",
+            id=rid, title=title, artists=artists, year=year, released=str(year), country="UK", genres=["Electronic"], styles=list(styles),
+            formats=[dict(name=medium or "Vinyl", qty="1", descriptions=list(descriptions))], labels=[dict(name="Label", catno=f"L{rid}")], master_id=master, uri="",
             tracklist=[dict(position=p, type_="track", title=t, duration=d, artists=[], extraartists=[]) for p, t, d in tracks], extraartists=[],
-            images=[dict(type="primary", uri=f"https://i.discogs.com/{rid}.jpg", width=600, height=600)] if image else [])
+            images=[dict(type="primary", uri=f"https://i.discogs.com/{rid}.jpg", width=600, height=600)] if image else [], found_by=[norm(t) for t in found_by])
         return rid
+
+    def _result(self, rid, r):
+        credit = r["artists"][0]["name"] + (f" Feat. {r['artists'][1]['name']}" if len(r["artists"]) > 1 else "")
+        return dict(id=rid, title=f"{credit} - {r['title']}", year=str(r["year"]), country="UK", format=[medium for medium in (r["formats"][0]["name"],) if medium == "CD"] or ["Vinyl"],
+                    label=["Label"], catno="L", style=r["styles"], genre=["Electronic"], master_id=r["master_id"])
 
     def search(self, **kw):
         self.calls.append(kw)
@@ -51,10 +58,13 @@ class FakeDiscogs:
             raise self.errors.pop(0)
         found = []
         for rid, r in self.releases.items():
-            who, tracks = norm(r["artists"][0]["name"]), [resolve.d.base_title(t["title"]) for t in r["tracklist"]]
+            who, tracks = norm(r["artists"][0]["name"]), [resolve.d.base_title(t["title"]) for t in r["tracklist"]] + r["found_by"]
             words = (kw.get("q") or "").split()
-            if ("artist" in kw and norm(kw["artist"]) == who and norm(kw.get("track")) in tracks) or (words and norm(" ".join(words)) in (who + t for t in tracks)):
-                found.append(dict(id=rid, title=f"{r['artists'][0]['name']} - {r['title']}", year=str(r["year"]), country="UK", format=["Vinyl"], label=["Label"], catno="L", style=r["styles"], genre=["Electronic"], master_id=0))
+            if "release_title" in kw:
+                if norm(kw["release_title"]) == norm(r["title"]) and ("artist" not in kw or norm(kw["artist"]) == who):
+                    found.append(self._result(rid, r))
+            elif ("artist" in kw and norm(kw["artist"]) == who and norm(kw.get("track")) in tracks) or (words and norm(" ".join(words)) in (who + t for t in tracks)):
+                found.append(self._result(rid, r))
         return found
 
     def everything(self, **kw):
@@ -64,6 +74,10 @@ class FakeDiscogs:
                 for rid, r in self.releases.items()]
 
     def get(self, path, **params):
+        if path.endswith("/versions"):  # a master's list of its pressings
+            master = int(path.split("/")[-2])
+            return dict(versions=[dict(id=rid, format=", ".join(r["formats"][0]["descriptions"]), released=str(r["year"]), major_formats=[r["formats"][0]["name"]])
+                                  for rid, r in self.releases.items() if r["master_id"] == master])
         return self.releases.get(int(path.rsplit("/", 1)[-1]))
 
     def request(self, url, binary=False):
@@ -106,6 +120,20 @@ class Judging(unittest.TestCase):
 
     def test_a_record_with_only_a_remix_waits_when_the_file_names_none(self):
         self.assertIn("only lists", curate.judge({"artist": "A", "title": "Song"}, self.ready(title="Song (X Remix)")))
+
+    def test_a_remaster_is_the_records_recording(self):
+        for title in ("Song (Remastered)", "Song (2013 Remaster)", "Song (Extended Version [Remastered])", "Song [Digitally Remastered 2009]"):
+            self.assertEqual(curate.judge({"artist": "A", "title": title}, self.ready(title="Song (Extended Version)" if "Extended" in title else "Song")), "", title)
+        self.assertIn("only lists", curate.judge({"artist": "A", "title": "Song (Remastered)"}, self.ready(title="Song (X Remix)")), "it still names no mix")
+
+    def test_the_year_a_remix_was_made_in_is_the_records_own(self):
+        found = self.ready(how="mix name matches", title="Goldener Raver (Rave Mix)", year=1995)
+        self.assertEqual(curate.judge({"artist": "A", "title": "Goldener Raver (1995 Remix) (Rave Mix)", "mix": "Rave Mix"}, found), "")
+        self.assertIn("1995 Remix", curate.judge({"artist": "A", "title": "Goldener Raver (1995 Remix) (Rave Mix)", "mix": "Rave Mix"}, dict(found, year=2001)), "a remix made later isn't on it")
+
+    def test_a_note_the_record_has_in_another_bracket_is_fine(self):
+        found = self.ready(how="mix name matches", title="Everybody On The Floor (Pump It) (Radio Edit)")
+        self.assertEqual(curate.judge({"artist": "A", "title": "Everybody on the Floor (Pump It) (Radio Edit)", "mix": "Radio Edit"}, found), "")
 
     def test_what_the_lookup_said_is_passed_on(self):
         self.assertIn("not found", curate.judge({"artist": "A", "title": "Song"}, {"status": "notfound", "reasons": ["not found on Discogs"]}))
@@ -191,6 +219,26 @@ class ReadingNames(unittest.TestCase):
 
     def test_a_slowed_edit_counts_as_a_version(self):
         self.assertEqual(parse.parse("A - Song (Slowed)", {})["mix"], "Slowed")
+
+    def test_a_remaster_is_no_mix(self):
+        self.assertIsNone(parse.parse("Jam & Spoon - Follow Me (Remastered)", {})["mix"])
+        self.assertEqual(parse.parse("A - Song (2011 Remaster) (Club Mix)", {})["mix"], "Club Mix")
+
+    def test_a_bracket_inside_a_bracket(self):
+        info = parse.parse("Nu Love - Can You Feel the Love Tonight (Extended Version [Remastered])", {})
+        self.assertEqual((info["search_title"], info["mix"]), ("Can You Feel the Love Tonight", "Extended Version"))
+        self.assertEqual(curate.name_notes("Song (Extended Version [Remastered])"), ["Remastered", "Extended Version"])
+
+    def test_the_mix_a_record_names_comes_before_the_year_it_was_made(self):
+        self.assertEqual(parse.parse("Joachim Witt - Goldener Raver (1995 Remix) (Rave Mix)", {})["mix"], "Rave Mix")
+        self.assertEqual(parse.parse("A - Song (1995 Remix)", {})["mix"], "1995 Remix", "with nothing else it's the mix")
+
+    def test_what_only_says_when_or_how_it_was_mastered(self):
+        for note in ("Remastered", "2013 Remaster", "Remastered 2011", "Digitally Remastered", "2025 Remastered Version"):
+            self.assertTrue(keys.mastering_only(note), note)
+        for note in ("Remastered Original Mix", "Acid Mix", "", None):
+            self.assertFalse(keys.mastering_only(note), note)
+        self.assertEqual([keys.dated_only(n) for n in ("1995 Remix", "Remix 2000", "2011 Version", "1995 Rave Mix", "Hardtrance 1997 Mix")], [1995, 2000, 2011, None, None])
 
     def test_other_readings_use_the_tags_then_the_name_the_other_way_round(self):
         item = dict(parse.parse("Song - A", {}), tag_artist="Real", tag_title="Title")
@@ -316,6 +364,57 @@ class Running(WithDiscogs):
     def test_a_song_nobody_has_looked_at_is_marked_so(self):
         self.file("A - Song")
         self.assertFalse(self.page_song("A - Song.mp3")["looked"])
+
+    def test_a_version_only_another_pressing_lists_is_found_by_its_length(self):
+        self.file("A - Song")
+        self.fake.add("A", "Song", [("A1", "Song (Extended)", "10:15"), ("A2", "Song (Original Edit)", "7:56")], year=1998, master=7)
+        self.fake.add("A", "Song", [("1", "Song (Radio Edit)", LENGTH), ("2", "Song (Original Edit)", "7:56")], year=1998, master=7, medium="CD", descriptions=("Maxi-Single",))
+        _, done = self.run_it()
+        self.assertEqual(done["added"], 1)
+        row = self.log_rows()[-1]
+        self.assertEqual((row["artist"], row["title"], row["album"], row["year"], row["discogs"]), ("A", "Song (Radio Edit)", "", "1998", "https://www.discogs.com/master/7"))
+        self.assertIn("length matches Song (Radio Edit) on another pressing (Label L2)", row["notes"])
+
+    def test_a_cut_only_a_reissue_lists_isnt_the_records(self):
+        self.file("A - Song")
+        self.fake.add("A", "Song", [("A1", "Song (Extended)", "10:15"), ("A2", "Song (Original Edit)", "7:56")], year=1996, master=7)
+        self.fake.add("A", "Song", [("1", "Song (Radio Version)", LENGTH)], year=2006, master=7, medium="CD")
+        _, done = self.run_it()
+        self.assertEqual(done["added"], 0, "a download ten years on names and cuts it its own way")
+
+    def test_two_versions_that_long_on_other_pressings_wait(self):
+        self.file("A - Song")
+        self.fake.add("A", "Song", [("A1", "Song (Extended)", "10:15"), ("A2", "Song (Original Edit)", "7:56")], master=7)
+        self.fake.add("A", "Song", [("1", "Song (Radio Edit)", LENGTH)], master=7, medium="CD")
+        self.fake.add("A", "Song", [("1", "Song (Dub Edit)", LENGTH)], master=7, medium="CD")
+        _, done = self.run_it()
+        self.assertEqual(done["added"], 0)
+
+    def test_one_cut_named_two_ways_takes_the_name_most_pressings_give_it(self):
+        self.file("A - Song")
+        self.fake.add("A", "Song", [("A1", "Song (Extended)", "10:15")], master=7)
+        self.fake.add("A", "Song", [("1", "Song (Original Radio Mix)", LENGTH)], master=7, medium="CD")
+        self.fake.add("A", "Song", [("1", "Song (Radio Edit)", LENGTH)], master=7, medium="CD")
+        self.fake.add("A", "Song", [("1", "Song (Radio Edit)", LENGTH)], master=7, medium="CD")
+        _, done = self.run_it()
+        self.assertEqual((done["added"], self.log_rows()[-1]["title"]), (1, "Song (Radio Edit)"))
+
+    def test_an_earlier_record_with_the_mix_on_another_of_its_pressings_comes_first(self):
+        self.file("A - Song (Radio Edit)")
+        self.fake.add("A", "Song", [("A1", "Song - Pump It", LENGTH)], year=1994, master=7, found_by=("Song",))  # a tape that writes the title its own way
+        self.fake.add("A", "Song", [("1", "Song", "6:00"), ("2", "Song (Club Mix)", "6:23")], year=1994, master=7, medium="CD")
+        self.fake.add("A", "Song", [("1", "Song (Radio Edit)", LENGTH)], year=1994, master=7, medium="CD")
+        self.fake.add("A", "Song / Other", [("A1", "Song (Radio Edit)", LENGTH), ("B1", "Other", "5:00")], year=1995)
+        _, done = self.run_it()
+        row = self.log_rows()[-1]
+        self.assertEqual((done["added"], row["title"], row["year"]), (1, "Song (Radio Edit)", "1994"))
+
+    def test_a_record_featuring_someone_is_named_after_the_song_they_are_on(self):
+        self.file("Dune - Hand In Hand")
+        self.file("Dune - Other Side")
+        self.fake.add("Dune", "Hand In Hand", [("A1", "Hand In Hand", LENGTH), ("B1", "Other Side", LENGTH)], featuring="Vanessa")
+        self.run_it()
+        self.assertEqual(self.in_library(), ["Acid/Dune & Vanessa - Hand In Hand.mp3", "Acid/Dune - Other Side.mp3"])
 
     def test_several_versions_on_a_record_wait_for_your_ears(self):
         self.file("A - Song")
