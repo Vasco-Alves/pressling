@@ -35,10 +35,10 @@ def _by_name(songs, collection=None):
     songs, index = list(songs), {}
     for s in songs:
         index.setdefault(play_key(s), []).append(s)
-    if collection is not None:  # a song renamed since it went into a playlist is found under its name now (the log says which)
-        library = {play_key(s) for s in songs if s["area"] == "library"}
+    if collection is not None:  # a song renamed since it went into a playlist is found under its name now (the log says which), as its play count is: unless a song
+        library = {play_key(s) for s in songs if s["area"] == "library"}  # in your library still has the old name. Its download may well have it: that isn't the song you put in
         for old in collection.renamed:
-            if old not in index:
+            if old not in library:
                 now = collection.current_key(old, library, index)
                 if now != old:
                     index[old] = index[now]
@@ -46,8 +46,9 @@ def _by_name(songs, collection=None):
 
 
 def _song_of(entry, index):
-    """The song an entry means: the very file if it's still there, and otherwise the copy in your library before one anywhere else."""
-    return min(index.get(entry["key"], ()), key=lambda s: (s["file"] != entry["file"], s["area"] != "library"), default=None)
+    """The song an entry means: the very file if it's still there, and otherwise the copy in your library before one anywhere else. A download Curate has
+    written into your library isn't the very file, whatever it's called: the song in your library is ("Piano in Trance" written again as "Piano In Trance")."""
+    return min(index.get(entry["key"], ()), key=lambda s: (s["file"] != entry["file"] or bool(s.get("done")), s["area"] != "library"), default=None)
 
 
 def listed(collection):

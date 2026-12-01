@@ -526,12 +526,18 @@ class Collection:
                 for known_as in filter(None, (src, log_name(r))):
                     first.setdefault(known_as, r["date"])
         self.log_sig, self.log_rows, self.log_latest, self.log_moved, self.log_first = sig, rows, latest, moved, first
-        renamed = {}
+        renamed, written_as = {}, {}
         for r in rows:  # what each written song was called before: its download's name, or the name it had before a rename (the latest row about a name wins)
             if (r.get("status") or "") == "ok" or (r.get("status") or "").startswith("check"):
                 was, now = tags_key(r.get("src_artist"), r.get("src_title"), r.get("src")), tags_key(r.get("artist"), r.get("title"), r.get("dest"))
                 if was and now and was != now:
                     renamed[was] = now
+                src = norm(r["src"]) if r.get("src") else ""
+                if src and now:
+                    before = written_as.get(src)
+                    if before and before != now:  # written again from the same download under another name: what it was called in your library before is this song too
+                        renamed[before] = now
+                    written_as[src] = now
         self.renamed = renamed
         self.log_done, self.log_back = tagwriter.written_sources(rows, key=lambda src: norm(src) if src else "")  # one taken back out because the match was wrong is waiting again
 

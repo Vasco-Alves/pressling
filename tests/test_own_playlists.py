@@ -169,6 +169,10 @@ class Remembering(unittest.TestCase):
         index = own._by_name([song("lib", file="one.mp3"), song("rev", area="review", file="two.mp3")])
         self.assertEqual(own._song_of(dict(key="a|one", name="", file="two.mp3"), index)["id"], "rev")
 
+    def test_a_download_written_into_your_library_is_not_the_very_file(self):
+        index = own._by_name([song("dl", area="inbox", file="A - One.mp3", folder="Downloads") | dict(done=True), song("lib", file="A - ONE.mp3")])
+        self.assertEqual(own._song_of(dict(key="a|one", name="", file="A - One.mp3"), index)["id"], "lib", "its name in your library changed only in its capitals")
+
     def test_then_the_library(self):
         index = own._by_name([song("rev", area="review", file="two.mp3"), song("lib", file="one.mp3")])
         self.assertEqual(own._song_of(dict(key="a|one", name="", file=""), index)["id"], "lib")

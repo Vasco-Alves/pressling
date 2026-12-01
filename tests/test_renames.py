@@ -101,6 +101,31 @@ class Renamed(Base):
         self.assertEqual((games["ids"], games["away"]), ([self.song(c, "Organic")["id"]], []))
         self.assertTrue(os.path.exists(new))
 
+    def listed(self, c, entries):
+        with open(webapp.own_lists_path(self.paths), "w", encoding="utf-8") as f:
+            json.dump({"p1": dict(name="Mine", entries=entries)}, f)
+        c._read_own()
+        return next(p for p in own_playlists.listed(c) if p["name"] == "Mine")
+
+    def test_a_playlist_follows_a_rename_though_the_download_still_has_the_old_name(self):
+        download = write_mp3(os.path.join(self.inbox, "A - Song (Remastered).mp3"), artist="A", title="Song (Remastered)", album="", genre="", year="", discogs="")
+        self.row(download, "A", "Song (Remastered)", os.path.join(self.lib, "Acid", "A - Song (Remastered).mp3"), "A", "Song (Remastered)")
+        self.row(download, "A", "Song (Remastered)", self.library_song("Acid", "A", "Song"), "A", "Song")  # written again as the record has it; the old copy set aside
+        c = self.collection()
+        mine = self.listed(c, [dict(key=webapp.name_key("A", "Song (Remastered)"), name="A - Song (Remastered)", file="A - Song (Remastered).mp3")])
+        self.assertEqual((mine["ids"], mine["away"]), ([self.song(c, "Song")["id"]], []), "the song you put in, not its download")
+
+    def test_a_song_written_again_from_its_download_keeps_its_place_and_count(self):
+        download = write_mp3(os.path.join(self.inbox, "Dj X - Woops (Original Remastered Mix).mp3"), artist="Dj X", title="Woops (Original Remastered Mix)", album="", genre="", year="", discogs="")
+        self.row(download, "Dj X", "Woops (Original Remastered Mix)", os.path.join(self.lib, "Techno", "X - Woops (Original Remastered Mix).mp3"), "X", "Woops (Original Remastered Mix)")
+        self.row(download, "Dj X", "Woops (Original Remastered Mix)", self.library_song("Techno", "D.J. X", "Woops"), "D.J. X", "Woops")
+        old = webapp.name_key("X", "Woops (Original Remastered Mix)")
+        self.plays({old: dict(song="X - Woops (Original Remastered Mix)", plays=3, first="", last="2026-11-30T10:00:00")})
+        c = self.collection()
+        mine = self.listed(c, [dict(key=old, name="X - Woops (Original Remastered Mix)", file="X - Woops (Original Remastered Mix).mp3")])
+        self.assertEqual((mine["ids"], mine["away"], self.song(c, "Woops")["plays"]), ([self.song(c, "Woops")["id"]], [], 3),
+                         "its name in your library before, which its download never had, is this song too")
+
     def test_the_key_of_a_file_the_log_names_is_the_one_the_page_works_out(self):
         self.assertEqual(webapp.tags_key("", "", "D:/Downloads\\The Martian - Stardancer.mp3"), webapp.name_key("The Martian", "Stardancer"))
         self.assertEqual(webapp.tags_key("A", "", "D:/x/Whatever.mp3"), webapp.name_key("A", "Whatever"))  # an artist and no title: the file's name is the title
