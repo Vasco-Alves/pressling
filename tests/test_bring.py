@@ -462,6 +462,10 @@ class WhatsKeptForCurate(unittest.TestCase):
         found = dict(year=1995, title="Astrosyn", options=[dict(title="Astrosyn"), dict(title="Astrosyn (Club Mix)")])
         self.assertEqual(year("Astrosyn (Timo Maas Remix)", dict(released="2011-02-01", year="2011"), found), "2011", "the record doesn't have this mix: its year says nothing")
         self.assertEqual(year("Astrosyn (Club Mix)", dict(released="2011-02-01", year="2011"), found), "1995")
+        remix = "The House Of House (1994 Remix By Thomas Schumacher)"
+        self.assertEqual(year(remix, dict(released="2023-11-03", year="2023")), "1994", "with no record of it, the year in its name is all there is")
+        self.assertEqual(year(remix, dict(released="2023-11-03", year="2023"), dict(year=2023, title=remix, options=[dict(title=remix)])), "2023",
+                         "the record of this very remix says when it came out: the year in its name is only a name")
         found = dict(year=1994, title="Everybody On The Floor (Radio Edit)", options=[dict(title="Everybody On The Floor (Radio Edit)")])
         self.assertEqual(year("Everybody on the Floor (Pump It) (Radio Edit)", dict(released="2011-04-25", year="1995"), found), "1994", "what only adds to its name isn't a version")
 
@@ -482,6 +486,11 @@ class WhatsKeptForCurate(unittest.TestCase):
         self.assertEqual((tags["album"], tags["cover_url"], tags["year"]), ("", "https://i.discogs.com/x.jpg", "1998"), "the record's album and cover")
         tags = bring.official_tags(entry, details, dict(status="notfound"), kind="compilation")
         self.assertEqual((tags["album"], tags["cover_url"]), ("Trance Top 1000 - The Best Of", "https://i.ytimg.com/vi/AAAAAAAAAAA/maxresdefault.jpg"), "with nothing else to go by, the one it's on")
+        entry = dict(entry, artists=["Franchino"], title="999 - Imperiale Remix")
+        details = dict(title="999 (Imperiale Remix)", album="E.P.N. 6", released="2009-11-01", year="2009")
+        record = dict(status="ready", release=124541, options=[dict(title="999 (Imperiale Remix)", gap=-58), dict(title="999 (Original Mix)", gap=-80)], album="", album_why="Discogs says single",
+                      cover_url="https://i.discogs.com/999.jpg", year=1999, title="999 (Imperiale Remix)")
+        self.assertEqual(bring.official_tags(entry, details, record, kind="compilation")["album"], "E.P.N. 6", "the record's Imperiale Remix is a minute longer: this cut is the compilation's")
 
     def test_one_brought_by_0_1_18_has_its_upload_read_again(self):
         yt = FakeYouTube(uploads={"AAAAAAAAAAA": (461, official("Life Is Too Short", "Kai Tracid"))})

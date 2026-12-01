@@ -38,6 +38,7 @@ FEATURED = re.compile(r"(?:feat\.?|ft\.?|featuring|with)\s", re.I)
 SAYS_NOTHING = {"original", "originalmix", "originalversion"}  # what a song is when its name says nothing about its version
 CUT = re.compile(r"(?:radio|single|short|album)?(?:edit|mix|version|cut)|(?:(?:19|20)\d\d)?remaster(?:ed)?(?:(?:19|20)\d\d)?(?:version)?|mono|stereo")  # (as keys.plain writes them)
 SAME_CUT_S = 1  # how close the lengths must be for a cut one service names and the other doesn't
+ABOUT_AS_LONG_S = 20  # a version on a record this close to a brought song's length can be it (curate.MAX_GAP_S)
 TEMP_PREFIX, TEMP_SUFFIX = ".tmp_bring_", ".part"  # a song on its way into your downloads: no player or Curate lists a name like that
 
 
@@ -372,13 +373,19 @@ def _a_mix(title):
     return any(GENERIC_PART.sub("", w) for w in _versions(title))
 
 
-def _on_the_record(found, title):
-    """Is the record Discogs found for a brought song that very song, in that very mix if the title names one? A remaster is the same recording."""
+def _its_versions(found, title):
+    """The versions on the record Discogs found for a brought song that are that very song, in that very mix if the title names one ({title, gap, ...}).
+    A remaster is the same recording."""
     if not found or not found.get("year"):
-        return False
-    tracks = [o.get("title") or "" for o in found.get("options") or [] if isinstance(o, dict)] or [found.get("title") or ""]
+        return []
+    tracks = [o for o in found.get("options") or [] if isinstance(o, dict)] or [dict(title=found.get("title") or "")]
     base, said = _version(title)[0], {w for w in _versions(title) if not keys.mastering_only(w)}
-    return any(_version(t)[0] == base and (not _a_mix(title) or {w for w in _versions(t) if not keys.mastering_only(w)} == said) for t in tracks)
+    return [o for o in tracks if _version(o.get("title") or "")[0] == base and (not _a_mix(title) or {w for w in _versions(o.get("title") or "") if not keys.mastering_only(w)} == said)]
+
+
+def _on_the_record(found, title):
+    """Is the record Discogs found for a brought song that very song, in that very mix if the title names one?"""
+    return bool(_its_versions(found, title))
 
 
 def original_year(title, details, found=None):
@@ -387,11 +394,13 @@ def original_year(title, details, found=None):
     when the title names one), or the upload's copyright line (not for a rework, which is younger than the song it reworks)."""
     released = str(details.get("released") or "")
     years = [int(released[:4])] if re.match(r"(?:19|20)\d\d", released) else []
-    years += [int(y) for y in re.findall(r"(?<!\d)((?:19|20)\d\d)(?!\d)", title) if not re.search(rf"{y}\s*remaster|remaster(?:ed)?\s*{y}", title, re.I)]
+    on_the_record = _on_the_record(found, title)
+    if not on_the_record:  # with a record of this very version, a year in its name is only a name: "The House Of House (1994 Remix By Thomas Schumacher)" came out in 2023
+        years += [int(y) for y in re.findall(r"(?<!\d)((?:19|20)\d\d)(?!\d)", title) if not re.search(rf"{y}\s*remaster|remaster(?:ed)?\s*{y}", title, re.I)]
     copyright = str(details.get("year") or "")  # (the earlier of the copyright line and the release date)
     if copyright.isdigit() and not NEWER.search(title):
         years.append(int(copyright))
-    if _on_the_record(found, title):
+    if on_the_record:
         years.append(int(found["year"]))
     return str(min(years)) if years else ""
 
@@ -415,9 +424,11 @@ def official_tags(entry, details, found=None, kind=""):
 
 
 def own_record(found, title):
-    """Did the lookup find the song's own record, a pressing of its own rather than a compilation, with this very version of it (whatever it couldn't settle)?"""
-    return bool(found and found.get("release") and found.get("status") in ("ready", "review") and found.get("options") and "Compilation" not in (found.get("album_why") or "")
-                and _on_the_record(found, title))
+    """Did the lookup find the song's own record, a pressing of its own rather than a compilation, with this very version of it at about this length (whatever it
+    couldn't settle)? Franchino's 999 single has the Imperiale Remix at 6:42, and the 5:44 cut brought by that name is the compilation's own."""
+    if not (found and found.get("release") and found.get("status") in ("ready", "review") and found.get("options") and "Compilation" not in (found.get("album_why") or "")):
+        return False
+    return any(type(o.get("gap")) is not int or abs(o["gap"]) <= ABOUT_AS_LONG_S for o in _its_versions(found, title))  # (no length on the record: nothing says otherwise)
 
 
 def mark_same(paths, song_id, path):

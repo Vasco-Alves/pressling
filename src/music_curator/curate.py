@@ -193,7 +193,7 @@ def judge(item, found):
         return "The record lists several versions and not all of them have a length, so the length can't settle which this is."
     if gap is not None and abs(gap) > MAX_GAP_S:
         return f"Your file is {_span(abs(gap))} {'longer' if gap > 0 else 'shorter'} than the record lists, so it could be a different version."
-    notes = [n for n in (*name_notes(item.get("title")), *(item.get("extra") or []), *(item.get("noted") or [])) if not keys.mastering_only(n)]  # "(Slowed)", "- Slowed", or said in a reading of the name that didn't work. A remaster is the same recording
+    notes = [n for n in map(keys.unmastered, (*name_notes(item.get("title")), *(item.get("extra") or []), *(item.get("noted") or []))) if n]  # "(Slowed)", "- Slowed", or said in a reading of the name that didn't work. A remaster is the same recording: "(Original Remastered)" says "Original"
     listed = {resolve.plain(n) for n in name_notes(title)}  # all the record says in brackets: "Everybody On The Floor (Pump It) (Radio Edit)" says "Pump It" too
     for note in notes:
         dated = keys.dated_only(note)
@@ -547,7 +547,7 @@ class Run:
         gap = found.get("dur_diff")
         length = "no length on the record" if gap is None else "length matches the record" if abs(gap) <= 1 else f"length within {abs(gap)} s of the record"
         toss = "genre toss-up: " + " / ".join(found["genre_options"]) if found.get("toss_up") else ""
-        remastered = next((n for n in (*name_notes(used.get("title")), *(used.get("extra") or [])) if keys.mastering_only(n)), "")
+        remastered = next((n for n in (*name_notes(used.get("title")), *(used.get("extra") or [])) if keys.unmastered(n) != n.strip()), "")
         remaster = f'the record\'s recording, remastered ("{remastered}" in its name)' if remastered else ""
         if self.add(key, item, found, [f"{AUTO_NOTE}: {how}, {length}", remaster, *found.get("notes", []), toss], said):
             if not toss:

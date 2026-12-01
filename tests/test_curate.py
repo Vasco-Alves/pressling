@@ -125,6 +125,7 @@ class Judging(unittest.TestCase):
         for title in ("Song (Remastered)", "Song (2013 Remaster)", "Song (Extended Version [Remastered])", "Song [Digitally Remastered 2009]"):
             self.assertEqual(curate.judge({"artist": "A", "title": title}, self.ready(title="Song (Extended Version)" if "Extended" in title else "Song")), "", title)
         self.assertIn("only lists", curate.judge({"artist": "A", "title": "Song (Remastered)"}, self.ready(title="Song (X Remix)")), "it still names no mix")
+        self.assertEqual(curate.judge({"artist": "A", "title": "Acid Phase (Original Remastered)"}, self.ready(title="Acid Phase")), "", "the original, remastered")
 
     def test_the_year_a_remix_was_made_in_is_the_records_own(self):
         found = self.ready(how="mix name matches", title="Goldener Raver (Rave Mix)", year=1995)
@@ -223,6 +224,13 @@ class ReadingNames(unittest.TestCase):
     def test_a_remaster_is_no_mix(self):
         self.assertIsNone(parse.parse("Jam & Spoon - Follow Me (Remastered)", {})["mix"])
         self.assertEqual(parse.parse("A - Song (2011 Remaster) (Club Mix)", {})["mix"], "Club Mix")
+        self.assertEqual(parse.parse("A - Song (Club Mix - Remastered 2009)", {})["mix"], "Club Mix")
+        self.assertIsNone(parse.parse("A - Song (Club Mix - Remastered 2009)", {})["year_hint"], "the year the remaster was made")
+        self.assertEqual(parse.parse("A - Song (Gracious Mix 1994)", {})["year_hint"], 1994)
+        self.assertEqual(parse.parse("Emmanuel Top - Acid Phase (Original Remastered)", {})["mix"], "Original", "the original, remastered")
+        self.assertEqual(parse.parse("Accuface - Sundown (Remastered Rare 1996 Full Length)", {})["mix"], "Rare 1996 Full Length")
+        self.assertEqual([keys.unmastered(n) for n in ("Original Remastered", "Extended Version - Remastered", "Remastered Original Mix", "Re-Master 2026", "Acid Mix")],
+                         ["Original", "Extended Version", "Original Mix", "", "Acid Mix"])
 
     def test_a_bracket_inside_a_bracket(self):
         info = parse.parse("Nu Love - Can You Feel the Love Tonight (Extended Version [Remastered])", {})
@@ -374,6 +382,29 @@ class Running(WithDiscogs):
         row = self.log_rows()[-1]
         self.assertEqual((row["artist"], row["title"], row["album"], row["year"], row["discogs"]), ("A", "Song (Radio Edit)", "", "1998", "https://www.discogs.com/master/7"))
         self.assertIn("length matches Song (Radio Edit) on another pressing (Label L2)", row["notes"])
+
+    def test_the_very_mix_named_comes_before_one_only_like_it(self):
+        self.file("A - Song (Original Vocal Radio Edit)")
+        self.fake.add("A", "Song", [("A1", "Song (Original Vocal Radio Remix)", LENGTH), ("A2", "Song (Original Vocal Radio Edit)", LENGTH)])
+        _, done = self.run_it()
+        self.assertEqual((done["added"], self.log_rows()[-1]["title"]), (1, "Song (Original Vocal Radio Edit)"), "a remix only begins like the edit's name")
+
+    def test_a_remix_single_long_after_the_record_has_its_own_year(self):
+        self.file("A - Song (X Remix)")
+        self.fake.add("A", "Song", [("A", "Song", "7:39"), ("B", "Other", "6:00")], year=1994, master=7)
+        self.fake.add("A", "Song", [("A", "Song (Y Remix)", "6:00")], year=1998, master=7)
+        self.fake.add("A", "Song (X Remix)", [("A", "Song (X Remix)", LENGTH)], year=2019, master=7)
+        _, done = self.run_it()
+        row = self.log_rows()[-1]
+        self.assertEqual((done["added"], row["title"], row["year"]), (1, "Song (X Remix)", "2019"), "the remix came out in 2019, whenever the song did")
+
+    def test_the_original_remastered_is_the_original(self):
+        self.file("A - Song (Original Remastered)")
+        self.fake.add("A", "Song", [("A1", "Song", LENGTH), ("B1", "Song (Club Mix)", LENGTH)])
+        _, done = self.run_it()
+        row = self.log_rows()[-1]
+        self.assertEqual((done["added"], row["title"]), (1, "Song"))
+        self.assertIn('the record\'s recording, remastered ("Original Remastered" in its name)', row["notes"])
 
     def test_a_cut_only_a_reissue_lists_isnt_the_records(self):
         self.file("A - Song")

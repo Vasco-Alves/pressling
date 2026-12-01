@@ -13,7 +13,7 @@ import unicodedata
 
 from . import config, tagwriter
 from . import discogs as d
-from .keys import mastering_only, norm, words
+from .keys import norm, unmastered, words
 
 PARENTS = {
     "Trance": {"Hard Trance", "Goa Trance", "Psy-Trance", "Progressive Trance", "Tech Trance"},
@@ -125,6 +125,13 @@ def _at_word_start(squashed, text):
         at += len(word)
     joined = "".join(said)
     return any(joined.startswith(squashed, start) for start in starts)
+
+
+def names_the_mix(mix, discogs_title):
+    """Does the track's title give exactly this mix (and an original mix, as no mix at all)? mix_matches has looser ways, which come second:
+    "Original Vocal Radio Edit" is loosely an "Original Vocal Radio Remix" too."""
+    p, m = norm(paren(discogs_title)), norm(mix)
+    return bool(m) and (p == m or (m in ORIGINAL_WORDS and (p == "" or p in ORIGINAL_WORDS)))
 
 
 def mix_matches(mix, discogs_title):
@@ -315,9 +322,30 @@ def on_another_pressing(rel, results, it, search_artist, search_title, mix):
     return next(h for h in hits if norm(h[1]["title"]) == most)
 
 
-def _mix_on_an_earlier_record(earlier, it, search_artist, search_title, mix, most=4):
+def _look_further(ordered, fetched, search_title, mix, matches, most=8):
+    """The named mix on another pressing or a later record than the ones read first, the mix found as `matches` says: (key, search results, that pressing,
+    its versions) and the year it first came out when a pressing is named after it (a remix single decades after the record: The House Of House (Thomas
+    Schumacher Remix), 2019), else None. Pressings named after the mix are read first, then the earliest of each record: `most` of them in all."""
+    read = 0
+    for mkey, rs in ordered:
+        for r in sorted(rs, key=lambda r: (not matches(mix, r.get("title") or ""), year_of(r)))[:4]:
+            if read >= most or any(g[2]["id"] == r["id"] for g in fetched):
+                continue
+            got = d.get(f"/releases/{r['id']}")
+            read += 1
+            if not got:
+                continue
+            c = d.cond_release(got)
+            tracks = [t for t in c["tracklist"] if t.get("type") in (None, "track") and same_title(t["title"], search_title)]
+            if any(matches(mix, t["title"]) for t in tracks):
+                named = [year_of(x) for x in rs if names_the_mix(mix, x.get("title") or "")]
+                return (mkey, rs, c, tracks), (min(named) if names_the_mix(mix, r.get("title") or "") and named else None)
+    return None, None
+
+
+def _mix_on_an_earlier_record(earlier, it, search_artist, search_title, mix, matches, most=4):
     """The first of these records (each as (key, search results, the pressing read, its versions)) to list the mix on another of its pressings: CDs first, `most`
-    of them each. None if none does."""
+    of them each, the mix found as `matches` says (names_the_mix when the later record names it exactly). None if none does."""
     for mkey, rs, read, _ in earlier:
         first = min(year_of(r) for r in rs)
         others = sorted((r for r in rs if r["id"] != read["id"] and year_of(r) <= first + FIRST_YEARS), key=lambda r: (any(x in (r.get("format") or []) for x in SPECIAL), "CD" not in (r.get("format") or []), year_of(r)))
@@ -328,7 +356,7 @@ def _mix_on_an_earlier_record(earlier, it, search_artist, search_title, mix, mos
             c = d.cond_release(got)
             tracks = [t for t in c["tracklist"] if t.get("type") in (None, "track") and same_title(t["title"], search_title)
                       and (not search_artist or artist_ok(search_artist, artists_text(t["artists"] or c["artists"])) or artist_ok(it.get("artist", search_artist), artists_text(t["artists"] or c["artists"])))]
-            if any(mix_matches(mix, t["title"]) for t in tracks):
+            if any(matches(mix, t["title"]) for t in tracks):
                 return mkey, rs, c, tracks
     return None
 
@@ -406,38 +434,26 @@ def resolve(it, history, library_keys):
         out["candidates"] = [r["title"] for r in results[:5]]
         return out
 
-    mix = None if mastering_only(it.get("mix")) else it.get("mix")  # a remaster is the same recording: no record names it
-    chosen_group = fetched[0]
+    mix = unmastered(it.get("mix")) or None  # a remaster is the same recording: no record names it
+    chosen_group, mix_year = fetched[0], None
     if mix:
-        hit = next((g for g in fetched if any(mix_matches(mix, t["title"]) for t in g[3])), None)
-        if hit and hit is not fetched[0]:  # a later record has the mix: an earlier one may too, on another of its pressings (the CD of a single often has the radio edit its tape lacks)
-            hit = _mix_on_an_earlier_record(fetched[:fetched.index(hit)], it, sa, st, mix) or hit
+        exact, mix_year = next((g for g in fetched if any(names_the_mix(mix, t["title"]) for t in g[3])), None), None
+        if not exact:  # the very mix may sit on another pressing or a later record: looked for before one only like it is taken
+            exact, mix_year = _look_further(ordered, fetched, st, mix, names_the_mix)
+        hit = exact or next((g for g in fetched if any(mix_matches(mix, t["title"]) for t in g[3])), None)
+        at = next((n for n, g in enumerate(fetched) if g is hit), None)
+        if at:  # a later record has the mix: an earlier one may too, on another of its pressings (the CD of a single often has the radio edit its tape lacks)
+            earlier = _mix_on_an_earlier_record(fetched[:at], it, sa, st, mix, names_the_mix if exact else mix_matches)
+            if earlier:
+                hit, mix_year = earlier, None
         if not hit:
-            # the named mix may sit on another pressing or a later record: look further (bounded)
-            extra_fetches = 0
-            for mkey2, rs2 in ordered:
-                for r2 in sorted(rs2, key=year_of)[:4]:
-                    if extra_fetches >= 8 or any(g[2]["id"] == r2["id"] for g in fetched):
-                        continue
-                    rel2 = d.get(f"/releases/{r2['id']}")
-                    extra_fetches += 1
-                    if not rel2:
-                        continue
-                    c2 = d.cond_release(rel2)
-                    m2 = [t for t in c2["tracklist"] if t.get("type") in (None, "track")
-                          and same_title(t["title"], st) and mix_matches(mix, t["title"])]
-                    if m2:
-                        hit = (mkey2, rs2, c2, [t for t in c2["tracklist"] if t.get("type") in (None, "track")
-                                                and same_title(t["title"], st)])
-                        break
-                if hit:
-                    break
+            hit, mix_year = _look_further(ordered, fetched, st, mix, mix_matches)
         if hit:
             chosen_group = hit
     mkey, rs, rel, versions = chosen_group
     track, how, probable, mix_conflict, close = None, None, None, False, []
     if mix:
-        mm = [t for t in versions if mix_matches(mix, t["title"])]
+        mm = [t for t in versions if names_the_mix(mix, t["title"])] or [t for t in versions if mix_matches(mix, t["title"])]
         if len(mm) == 1:
             track, how = mm[0], "mix name matches"
         elif not mm:
@@ -488,6 +504,8 @@ def resolve(it, history, library_keys):
     out["labels"] = "; ".join(f"{l['name']} {l['catno']}" for l in rel["labels"][:2])
     years = [year_of(r) for r in rs if year_of(r) < 9999]
     year = min(years) if years else (rel.get("year") or 0)  # (for a version found on another pressing too: only some pressings are read for it, and a reissue can list a length the first one doesn't)
+    if mix_year and mix_year < 9999:  # a mix with a release named after it came out with that: Thomas Schumacher's remix of The House Of House is from 2019, not 1994
+        year = mix_year
     out["year"] = year
     if not year:
         out["status"] = "review"

@@ -13,7 +13,7 @@ import subprocess
 import sys
 import unicodedata
 
-from .keys import dated_only, mastering_only, norm
+from .keys import dated_only, norm, unmastered
 from .library import AUDIO
 from .tagwriter import KINDS, path_key, written_sources
 
@@ -128,7 +128,7 @@ def parse(base, tags):
     # year inside a mix note: (Gracious Mix 1994) -> (Gracious Mix)
     def mixyear(m):
         nonlocal year
-        if not a_year(m.group(2)):
+        if not a_year(m.group(2)) or re.search(r"re-?master(?:ed)?$", m.group(1), re.I):  # "(Club Mix - Remastered 2009)": the year the remaster was made, not the song's
             return m.group(0)
         year = year or int(m.group(2))
         return f"({m.group(1).strip()})"
@@ -161,7 +161,7 @@ def parse(base, tags):
     search_artist = first_artist(artist)
     search_title = without_notes(title)
     notes = [piece.strip() for note in re.findall(r"\(([^()]*)\)", title) for piece in re.split(r"[\[\]]", note) if piece.strip()]  # "(Extended Version [Remastered])" says two things
-    mixes = [note for note in notes if MIX_WORDS.search(note) and not mastering_only(note)]  # "(feat. X) (Y Remix)": the mix isn't always the first note. A remaster is the same recording
+    mixes = [unmastered(note) for note in notes if MIX_WORDS.search(note) and unmastered(note)]  # "(feat. X) (Y Remix)": the mix isn't always the first note. A remaster is the same recording: "(Club Mix - Remastered)" is the Club Mix, "(Remastered Rare 1996 Full Length)" the Rare 1996 Full Length
     mix = next((note for note in mixes if not dated_only(note)), mixes[0] if mixes else None)  # "(1995 Remix) (Rave Mix)": the Rave Mix is the one a record names
     return dict(artist=artist, title=title, search_artist=search_artist, search_title=search_title,
                 mix=mix, year_hint=year, genre_hint=genre, extra=extra, uploader=uploader, alt_title=alt_title)

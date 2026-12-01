@@ -72,14 +72,19 @@ def words(s):
 
 
 _YEAR = r"(?:19|20)\d\d"
-_MASTERED = re.compile(rf"(?:{_YEAR})?(?:digital(?:ly)?)?remaster(?:ed)?(?:version|edition)?(?:{_YEAR})?(?:version|edition)?")
+_MASTERED = re.compile(rf"(?i)(?<!\w)(?:{_YEAR}\s*)?(?:digital(?:ly)?\s*)?re-?master(?:ed)?(?:\s*(?:version|edition))?(?:\s*{_YEAR})?(?:\s*(?:version|edition))?(?!\w)")
 _DATED = re.compile(rf"({_YEAR})(?:re)?(?:mix|version|edit|work)|(?:re)?(?:mix|version|edit|work)({_YEAR})")
 
 
+def unmastered(note):
+    """A note in a name without what only says the recording was remastered: that's the same recording, and no record lists it as another version.
+    "Original Remastered" is "Original", "Extended Version - Remastered" is "Extended Version", and "2013 Remaster" is nothing."""
+    return " ".join(_MASTERED.sub(" ", note or "").split()).strip(" -,/&")
+
+
 def mastering_only(note):
-    """Does a note in a name only say the recording was remastered? "Remastered", "2013 Remaster", "Remastered 2011", "Digitally Remastered": that's the same
-    recording, not another version, and no record lists it as one."""
-    return bool(_MASTERED.fullmatch(norm(note or "")))
+    """Does a note in a name only say the recording was remastered? "Remastered", "2013 Remaster", "Remastered 2011", "Digitally Remastered"."""
+    return bool((note or "").strip()) and not unmastered(note)
 
 
 def dated_only(note):
