@@ -330,6 +330,38 @@ function trustTag(s) {
   const t = TRUST[s.trust] || TRUST.unknown;
   return el("span", { class: `trust ${t.cls}`, title: t.long }, icon(t.icon, 15), t.label);
 }
+/* How sure a song is, as a short list. The log keeps a song's notes as one line of clauses: how it was matched, the genre to choose, where it came from and,
+   last, what was checked. The page sorts them out, and folds a long one away. */
+const NOTE_KINDS = [[/^matched automatically:\s*/i, "Matched", "By Curate: "], [/^matched by hand:\s*/i, "Matched", "By hand: "], [/^picked by you:?\s*/i, "Matched", "Picked by you "],
+  [/^genre toss-up:\s*/i, "Genre", "To choose: "], [/^year:\s*/i, "Year", ""]];
+function noteFacts(notes) {
+  const facts = [];
+  let checked = null;
+  for (const part of String(notes || "").split(/;\s+/).map((p) => p.trim()).filter(Boolean)) {
+    if (checked) { checked.push(part); continue; } // everything after "verified:" is what was checked
+    const from = /^downloaded from\s+(https?:\/\/\S+)$/i.exec(part), kind = NOTE_KINDS.find(([re]) => re.test(part));
+    if (from) facts.push(["From", { link: from[1] }]);
+    else if (/^verified:\s*/i.test(part)) facts.push(["Checked", (checked = [part.replace(/^verified:\s*(?:checked\s+)?/i, "")])]); // ("Checked: checked 2026-12-01 ..." says it twice)
+    else facts.push(kind ? [kind[1], (kind[2] + part.replace(kind[0], "")).trim()] : ["Note", part]);
+  }
+  return facts;
+}
+const capital = (text) => (text ? text[0].toUpperCase() + text.slice(1) : "");
+function folded(text) { // a long note shows its first two lines, and the rest on a click
+  const words = el("span", { class: "fold" }, capital(text));
+  if (text.length <= 140) return words;
+  words.classList.add("folded");
+  const more = el("button", { class: "linkish", type: "button", onclick: () => { words.classList.remove("folded"); more.remove(); } }, "More");
+  return el("span", {}, words, " ", more);
+}
+const siteName = (link) => ({ discogs: "Discogs", musicbrainz: "MusicBrainz", youtube: "YouTube", spotify: "Spotify", wikipedia: "Wikipedia" })[siteOf(link)] || (() => { try { return new URL(link).hostname.replace(/^www\./, ""); } catch { return "Link"; } })();
+function howSure(s) {
+  const t = TRUST[s.trust] || TRUST.unknown, facts = noteFacts(s.notes);
+  const value = (v) => (typeof v === "object" && !Array.isArray(v) && v ? el("a", { class: "fact-link", href: v.link, target: "_blank", rel: "noreferrer noopener", title: v.link }, siteName(v.link), " ", icon("link", 12))
+    : Array.isArray(v) ? el("ul", { class: "checked" }, v.filter(Boolean).map((x) => el("li", {}, icon("tick", 13), folded(x)))) : folded(v));
+  return el("div", { class: "box how-sure" }, trustTag(s), el("div", { class: "note" }, t.long),
+    facts.length ? el("dl", { class: "facts-list" }, facts.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, value(v))])) : null);
+}
 function lazy(container, items, one, holder) {
   let i = 0;
   const sentinel = el("div", { class: "sentinel" });
@@ -2423,7 +2455,6 @@ function paintPanel() {
     return;
   }
   const isNow = now && now.id === s.id;
-  const t = TRUST[s.trust] || TRUST.unknown;
   const linkName = sourceName(s.link);
   const shop = shopLink(s), flagBox = el("div");
   const paint = () => {
@@ -2452,7 +2483,7 @@ function paintPanel() {
       s.link ? el("a", { class: "btn small", href: s.link, target: "_blank", rel: "noreferrer noopener" }, icon("link", 14), linkName) : null,
       shop ? el("a", { class: "btn small", href: shop.href, target: "_blank", rel: "noreferrer noopener" }, icon(shop.icon, 14), shop.label) : null),
     queueList(s), recordList(s), songFacts(s),
-    s.area === "library" && extra("curator") ? [el("h3", {}, "How sure"), el("div", { class: "box" }, trustTag(s), el("div", { class: "note" }, t.long), s.notes ? el("div", { class: "item-why" }, s.notes) : null)] : null,
+    s.area === "library" && extra("curator") ? [el("h3", {}, "How sure"), howSure(s)] : null,
     s.was && s.was !== s.file && extra("curator") ? [el("h3", {}, "Your file was called"), el("div", { class: "box" }, s.was)] : null,
     checks.length ? [el("h3", {}, "To check"), checks.map((c) => el("div", { class: "box" }, el("strong", {}, KINDS[c.kind].label), el("div", { class: "item-why" }, c.why), doubleLines(s, c, true), alreadyIn(c), recordLine(c), gameLine(c), audioLine(c), spotifyLine(c), betterLine(c),
       controls(s, c, (advance) => { if (advance && S.listen && current() && current().id === s.id && !checks.some((o) => o !== c && !answerOf(`${o.kind}:${s.key}`))) step(1); })))] : null, // on to the next song only once this one's last question here has its answer

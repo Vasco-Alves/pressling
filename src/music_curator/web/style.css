@@ -579,6 +579,12 @@ body:not(.drawer-open) .drawer { display: none; }
 .facts-list { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 5px 10px; margin: 16px 0 0; }
 .facts-list dt { color: var(--ink-3); }
 .facts-list dd { margin: 0; overflow-wrap: anywhere; }
+.how-sure .facts-list { grid-template-columns: 72px minmax(0, 1fr); margin-top: 10px; font-size: 13px; } /* How sure: the log's notes as a short list */
+.how-sure .checked { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.how-sure .checked li { display: flex; gap: 6px; align-items: flex-start; }
+.how-sure .checked svg { flex: none; margin-top: 3px; color: var(--good); }
+.how-sure .fold.folded { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.how-sure .fact-link { display: inline-flex; align-items: center; gap: 4px; }
 .queue-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .queue-head .linkish { font-size: 12px; }
 .t-cell { position: relative; }
