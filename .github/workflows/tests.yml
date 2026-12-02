@@ -76,8 +76,7 @@ jobs:
       - name: Start it and open the page
         run: |
           pressling --help > /dev/null
-          curator --help > /dev/null
-          curator serve --no-browser --port 8799 > serve.log 2>&1 &
+          pressling serve --no-browser --port 8799 > serve.log 2>&1 &
           for i in $(seq 1 60); do curl -fsS -o all.json http://127.0.0.1:8799/api/all && break; sleep 1; done
           cat serve.log
           curl -fsS -o index.html http://127.0.0.1:8799/ && grep -q "<title>Pressling</title>" index.html

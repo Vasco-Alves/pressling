@@ -31,7 +31,6 @@ compare = ["yt-dlp"]       # only to compare your files with videos online; noth
 
 [project.scripts]
 pressling = "pressling.cli:pressling"   # on its own it opens the app
-curator = "pressling.cli:pressling"   # Pressling's old name: the same command
 
 [tool.setuptools.packages.find]
 where = ["src"]

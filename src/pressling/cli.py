@@ -1,4 +1,4 @@
-"""The `pressling` command line (`curator`, its old name, is the same command). Each command is a thin wrapper around one module."""
+"""The `pressling` command line. Each command is a thin wrapper around one module."""
 import argparse
 import os
 import shutil
@@ -291,7 +291,7 @@ def _in_turn(run, dry_run=False):
 
 
 def pressling(argv=None):
-    """The `pressling` command, and `curator`, its old name: on its own it opens the app, and with a command it runs that tool."""
+    """The `pressling` command: on its own it opens the app, and with a command it runs that tool."""
     argv = sys.argv[1:] if argv is None else argv
     return main(argv or ["serve"], prog="pressling")
 

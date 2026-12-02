@@ -194,7 +194,7 @@ You don't need a settings file: the app saves your folders in your usual setting
 Windows and `~/.config/pressling/pressling.toml` on macOS and Linux. (Settings made before 0.1.8 are called `curator.toml`, in a
 `music-curator` folder, and are still found.) For a second, separate setup, `pressling init` writes an example `pressling.toml`
 in the current folder. Pressling uses that one whenever it's started from that folder (it comes before your usual settings), and
-from anywhere with `pressling --config <file> <command>`. `curator`, Pressling's old name, still works as a command too.
+from anywhere with `pressling --config <file> <command>`.
 
 **How it fits together:** you put downloaded songs in your downloads folder and press **Curate**, or ask your AI app to curate
 them. Finished songs are copied into your library, sorted by genre, and your originals stay in downloads until you say they can
@@ -325,7 +325,7 @@ client_id = "your client id"
 ## Commands
 
 `pressling` on its own opens the app. Followed by a command, it does one job in the terminal: `pressling --help` lists them all,
-and `pressling <command> --help` explains one. `curator`, Pressling's old name, works the same.
+and `pressling <command> --help` explains one.
 
 **Everyday**
 

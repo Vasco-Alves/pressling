@@ -1933,8 +1933,8 @@ class OneRunsOwnFolders(WithDiscogs):
     def test_a_library_around_the_downloads_folder_is_refused(self):
         self.assertIn("would be inside that library", self.refused("--to", self.root))
 
-    def test_both_names_are_the_same_command(self):
+    def test_pressling_is_the_only_command(self):
         import tomllib
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pyproject.toml"), "rb") as f:
             scripts = tomllib.load(f)["project"]["scripts"]
-        self.assertEqual((scripts["pressling"], scripts["curator"]), ("pressling.cli:pressling", "pressling.cli:pressling"))
+        self.assertEqual(scripts, {"pressling": "pressling.cli:pressling"})  # curator, its old name, went in 0.1.25

@@ -10,7 +10,7 @@ verified library entry: the right artist, title (with the exact mix/version), al
 saved as a clean copy in their library folder, with every change logged. You decide only what the
 evidence settles; everything else goes to the person as a short, clear question or a "held back" list.
 
-The `pressling` command line (`curator` is its old name) does the deterministic work (API lookups, fingerprints, tag writing). You supply judgment:
+The `pressling` command line does the deterministic work (API lookups, fingerprints, tag writing). You supply judgment:
 reading results, spotting wrong matches, choosing which check to run next, and talking to the person.
 
 ## Ground rules
