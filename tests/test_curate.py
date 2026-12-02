@@ -383,6 +383,26 @@ class Running(WithDiscogs):
         self.assertEqual((row["artist"], row["title"], row["album"], row["year"], row["discogs"]), ("A", "Song (Radio Edit)", "", "1998", "https://www.discogs.com/master/7"))
         self.assertIn("length matches Song (Radio Edit) on another pressing (Label L2)", row["notes"])
 
+    def test_a_mix_the_record_lists_on_both_sides_is_one_version(self):
+        self.file("A - Song (Club Mix)")
+        mixes = [("Song (Radio Edit)", "3:50"), ("Song (Club Mix)", LENGTH), ("Song (Extended)", "5:27")]
+        self.fake.add("A", "Song", [(f"{side}{n}", title, length) for side in "AB" for n, (title, length) in enumerate(mixes, 1)])
+        _, done = self.run_it()
+        self.assertEqual((done["added"], self.log_rows()[-1]["title"]), (1, "Song (Club Mix)"), "Tokyo Ghetto Pussy's single prints its mixes on A and again on B")
+
+    def test_a_record_listing_its_mixes_twice_still_goes_by_length(self):
+        self.file("A - Song")
+        mixes = [("Song (Radio Edit)", "3:50"), ("Song (Club Mix)", LENGTH)]
+        self.fake.add("A", "Song", [(f"{side}{n}", title, length) for side in "AB" for n, (title, length) in enumerate(mixes, 1)])
+        _, done = self.run_it()
+        self.assertEqual((done["added"], self.log_rows()[-1]["title"]), (1, "Song (Club Mix)"), "the length points at one mix, listed twice")
+
+    def test_two_cuts_of_one_name_at_lengths_apart_still_wait(self):
+        self.file("A - Song (Club Mix)")
+        self.fake.add("A", "Song", [("A1", "Song (Club Mix)", "0:03"), ("A2", "Song (Radio Edit)", "3:50"), ("B1", "Song (Club Mix)", "0:08")])
+        _, done = self.run_it()
+        self.assertEqual(done["added"], 0, "5 s apart: two cuts of the Club Mix, and the file's length is near both")
+
     def test_the_very_mix_named_comes_before_one_only_like_it(self):
         self.file("A - Song (Original Vocal Radio Edit)")
         self.fake.add("A", "Song", [("A1", "Song (Original Vocal Radio Remix)", LENGTH), ("A2", "Song (Original Vocal Radio Edit)", LENGTH)])

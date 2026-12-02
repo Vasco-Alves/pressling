@@ -127,6 +127,15 @@ def _at_word_start(squashed, text):
     return any(joined.startswith(squashed, start) for start in starts)
 
 
+def one_version(tracks):
+    """Several of a record's tracks that are one version listed again, as when a record prints its mixes on both sides or on both its discs (Tokyo Ghetto
+    Pussy's I Kiss Your Lips has its five mixes on A and again on B): the same title, at the same length where it says. The first of them, else None."""
+    lengths = [secs(t["dur"]) for t in tracks if secs(t["dur"])]
+    if len(tracks) > 1 and len({plain(t["title"]) for t in tracks}) == 1 and (not lengths or max(lengths) - min(lengths) <= SAME_LENGTH_S):
+        return tracks[0]
+    return None
+
+
 def names_the_mix(mix, discogs_title):
     """Does the track's title give exactly this mix (and an original mix, as no mix at all)? mix_matches has looser ways, which come second:
     "Original Vocal Radio Edit" is loosely an "Original Vocal Radio Remix" too."""
@@ -454,7 +463,7 @@ def resolve(it, history, library_keys):
     track, how, probable, mix_conflict, close = None, None, None, False, []
     if mix:
         mm = [t for t in versions if names_the_mix(mix, t["title"])] or [t for t in versions if mix_matches(mix, t["title"])]
-        if len(mm) == 1:
+        if len(mm) == 1 or one_version(mm):
             track, how = mm[0], "mix name matches"
         elif not mm:
             mix_conflict = True
@@ -471,7 +480,7 @@ def resolve(it, history, library_keys):
     if not track:
         timed = [(t, abs(secs(t["dur"]) - it["secs"])) for t in versions if secs(t["dur"])]
         close = [t for t, dd in timed if dd <= 6]
-        if len(close) == 1 and (not mix_conflict or len(timed) >= 2):
+        if (len(close) == 1 or one_version(close)) and (not mix_conflict or len(timed) >= 2):
             track = close[0]
             how = "length matches" + (f" (file says '{mix}')" if mix_conflict else "")
             mix_conflict = False
