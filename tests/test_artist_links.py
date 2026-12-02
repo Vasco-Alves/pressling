@@ -158,7 +158,7 @@ class ThePlaces(unittest.TestCase):
                       'el("span", { class: "t-sub", title: s.artist }, artistLinks(s)));',  # covers, and Recently added
                       'el("h2", {}, s.title), el("div", { class: "by" }, artistLinks(s))',  # the song's panel
                       'el("h1", {}, s.title || s.file),',  # Now Playing ...
-                      '$("#np-artist").replaceChildren(...artistLinks(s)',  # the play bar
+                      '$("#np-artist").replaceChildren(...[artistLinks(s), [albumLink(s)], [from]]',  # the play bar, with the song's album beside the names
                       '["Artist", s.artist && artistLinks(s)]',  # Double-check
                       'el("h2", {}, songLine(it.s))',  # Quick To check
                       'by: who.length === 1 ? artistLinks(songs[0], who[0])'):  # an album's head

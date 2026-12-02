@@ -937,17 +937,17 @@ const artistsOf = (s) => (s.artist || "").split(" & ").map((a) => a.trim()).filt
    The names look as they always did until the mouse is over one (style.css), and a click on one does only that: never also what a click on the row or the tile around it does.
    In Full view a name is only words, as before: a click on it goes on to what's around it. */
 let notArtists = { of: null, words: new Set() }; // the genre names in the library (not in Review or the downloads, whose tags can be anything), as words that aren't artists: worked out again only when the library has been read again
+function nameClick(e) { // a click on a name that's a link (an artist's, an album's): that alone, never also what a click on the row or the tile around it does
+  if (fxFull) return e.preventDefault(); // Full view: only words, and the click goes on to the play bar as it always did
+  e.stopPropagation(); // the name only: not the row's click (play, select, open the panel) as well
+  if (location.hash === e.currentTarget.getAttribute("href")) { e.preventDefault(); route(); } // that page is open already: it's shown again from the top
+}
+function nameBlur(e) { if (e.currentTarget.parentElement) e.currentTarget.parentElement.scrollLeft = 0; } // the keyboard slid a cut-off line along to show a name: back to its start once it's gone
 function artistLinks(s, shown = s.artist) { // the names in shown (the song's artist, or an album's), each a link where it's a real artist, joined by " & " as they were
   if (notArtists.of !== S.lib) notArtists = { of: S.lib, words: new Set(S.lib.map((x) => fold(x.genre).trim()).filter(Boolean)) };
   const real = (a) => !!a && !/ OST$/.test(a) && !/^various( artists)?$/i.test(a) && !notArtists.words.has(fold(a).trim());
   const area = s.area && s.area !== "library" ? "all" : ""; // a song not in the library yet: its artist's songs from everywhere, so it's there among them
-  const go = (e) => {
-    if (fxFull) return e.preventDefault(); // Full view: only words, and the click goes on to the play bar as it always did
-    e.stopPropagation(); // the name only: not the row's click (play, select, open the panel) as well
-    if (location.hash === e.currentTarget.getAttribute("href")) { e.preventDefault(); route(); } // that page is open already: it's shown again from the top
-  };
-  const left = (e) => { if (e.currentTarget.parentElement) e.currentTarget.parentElement.scrollLeft = 0; }; // the keyboard slid a cut-off line along to show a name: back to its start once it's gone
-  return (shown || "").split(" & ").flatMap((name, i) => [i ? " & " : "", real(name.trim()) ? el("a", { class: "artist-link", href: `#/songs?${q2({ artist: name.trim(), area })}`, draggable: "false", onclick: go, onblur: left }, name) : name]).filter(Boolean);
+  return (shown || "").split(" & ").flatMap((name, i) => [i ? " & " : "", real(name.trim()) ? el("a", { class: "artist-link", href: `#/songs?${q2({ artist: name.trim(), area })}`, draggable: "false", onclick: nameClick, onblur: nameBlur }, name) : name]).filter(Boolean);
 }
 const songLine = (s) => (s.artist ? [artistLinks(s), s.title ? ` - ${s.title}` : ""] : s.title || s.file); // "Artist - Title" as songName says it, with the artist's names as links
 function albumItems() {
@@ -976,6 +976,13 @@ function albumItems() {
   }
   return items;
 }
+let albumPages = { of: null, href: new Map() }; // each library song's album page, as the Albums shelf links it: worked out again only when the library has been read again
+function albumHref(s) { // the page of a song's album: the Albums shelf's own link, so a title two records share opens this song's record alone
+  if (!s.album) return "";
+  if (albumPages.of !== S.lib) albumPages = { of: S.lib, href: new Map(albumItems().flatMap((a) => a.songs.map((x) => [x.id, a.href]))) };
+  return albumPages.href.get(s.id) || `#/songs?${q2({ album: s.album, area: s.area && s.area !== "library" ? "all" : "" })}`; // (a song not in the library yet: its album's name, everywhere)
+}
+const albumLink = (s) => (s.album ? el("a", { class: "artist-link album-link", href: albumHref(s), draggable: "false", onclick: nameClick, onblur: nameBlur }, s.album) : null); // the way an artist's name is a link
 function labelItems() {
   const byName = new Map();
   for (const s of S.lib) if (s.label) {
@@ -1214,7 +1221,7 @@ const answerOf = (key) => S.decisions[key] || (checkedNow.has(key) ? { kind: "au
 function doubleLines(s, c, inPanel) { // what to look at before saying it's right: the names, the tags, the cover, the record and how sure Curate was
   if (c.kind !== "auto") return null;
   const cover = ["Cover", c.px ? `${c.px[0]} × ${c.px[1]}` : s.cover ? "yes" : "none"]; // the panel lists the rest already
-  const tags = inPanel ? [cover] : [["Artist", s.artist && artistLinks(s)], ["Title", s.title], ["Album", s.album || "none (a single)"], ["Year", s.year], ["Genre", s.genre], ["Label", s.label], cover];
+  const tags = inPanel ? [cover] : [["Artist", s.artist && artistLinks(s)], ["Title", s.title], ["Album", s.album ? albumLink(s) : "none (a single)"], ["Year", s.year], ["Genre", s.genre], ["Label", s.label], cover];
   const disc = c.disc ? [c.disc.title, [c.disc.label, c.disc.year].filter(Boolean).join(", ")].filter(Boolean) : [];
   return el("div", { class: "double" },
     s.was && s.was !== s.file ? el("div", { class: "item-also double-names" }, el("span", { class: "was" }, s.was), " → ", el("b", {}, s.file)) : null,
@@ -2434,6 +2441,7 @@ function recordList(s) { // the album this song is on, unless that's already wha
 const queueButtons = (ids) => [
   el("button", { class: "btn small", type: "button", onclick: () => enqueue(ids, true) }, icon("upnext", 14), "Play next"),
   el("button", { class: "btn small", type: "button", onclick: () => enqueue(ids) }, icon("listadd", 14), "Add to queue")];
+const inLists = (lists, keyOf, s) => lists.filter((p) => (p.ids || []).includes(s.id)).flatMap((p, i) => [i ? ", " : "", el("a", { class: "fact-link", href: `#/songs?${q2({ playlist: keyOf(p), area: "all" })}` }, p.name)]).filter(Boolean); // the playlists a song is in, each a link to its page
 function songFacts(s) { // what's known about a song: in its panel, and on Now Playing under About this song
   const genres = s.wide ? [s.genre].filter(Boolean) : [...new Set(genresOf(s))]; // the one on the file first, then the others Discogs lists for the record
   const facts = [["Album", s.album], ["Year", s.year],
@@ -2442,8 +2450,8 @@ function songFacts(s) { // what's known about a song: in its panel, and on Now P
     ["Label", s.label], ["Country", s.country], ["Length", clock(s.secs)],
     ["Quality", [(/\.(flac|m4a|aac|ogg|opus|wav)$/i.exec(s.file) || [])[1]?.toUpperCase(), s.kbps ? `${s.kbps} kbps` : ""].filter(Boolean).join(" · ")], ["Size", `${(s.bytes / 1e6).toFixed(1)} MB`],
     ["Where", s.area === "library" ? [S.meta.library, s.folder].filter(Boolean).join(" / ") : s.area === "review" ? ["Review", s.folder].filter(Boolean).join(" / ") : s.where],
-    ["File", s.file], ["Added", s.added ? el("span", { title: exactTime(s.added) }, ago(s.added)) : ""], ["Played", playedWords(s)], ["Local playlists", (S.meta.own_playlists || []).length ? (S.inOwn.get(s.id) || []).join(", ") || "None" : ""], ["Spotify playlists", (S.meta.my_playlists || []).length ? (S.inSpotify.get(s.id) || []).join(", ") || "None" : ""], ["Loudness", typeof s.lufs === "number" ? `${s.lufs.toFixed(1)} LUFS` : ""]];
-  return el("dl", { class: "facts-list" }, facts.filter(([, v]) => v && v.length !== 0).map(([k, v]) => [el("dt", {}, k), el("dd", k === "Played" ? { dataset: { plays: s.id } } : {}, k === "Album" || k === "Label" ? el("a", { class: "fact-link", href: `#/songs?${q2({ [k.toLowerCase()]: v })}` }, v) : v)]));
+    ["File", s.file], ["Added", s.added ? el("span", { title: exactTime(s.added) }, ago(s.added)) : ""], ["Played", playedWords(s)], ["Local playlists", (S.meta.own_playlists || []).length ? (x => (x.length ? x : "None"))(inLists(S.meta.own_playlists, (p) => OWN + p.id, s)) : ""], ["Spotify playlists", (S.meta.my_playlists || []).length ? (x => (x.length ? x : "None"))(inLists(S.meta.my_playlists, (p) => p.name, s)) : ""], ["Loudness", typeof s.lufs === "number" ? `${s.lufs.toFixed(1)} LUFS` : ""]];
+  return el("dl", { class: "facts-list" }, facts.filter(([, v]) => v && v.length !== 0).map(([k, v]) => [el("dt", {}, k), el("dd", k === "Played" ? { dataset: { plays: s.id } } : {}, k === "Album" ? el("a", { class: "fact-link", href: albumHref(s) }, v) : k === "Label" ? el("a", { class: "fact-link", href: `#/songs?${q2({ label: v })}` }, v) : v)]));
 }
 function paintPanel() {
   paintNowQueue();
@@ -2524,7 +2532,7 @@ function pageNow() {
   const songs = (o) => `#/songs?${q2(o)}`, dot = () => el("span", { class: "now-dot" }, "·");
   const place = el("input", { type: "range", min: 0, max: 1000, value: 0, "aria-label": "Position in the song" });
   wireSeek(place);
-  const aboutLinks = () => [s.album ? el("a", { href: songs({ album: s.album }) }, s.album) : null, s.year ? el("a", { href: songs({ from: s.year, to: s.year }) }, s.year) : null, s.genre ? el("a", { href: songs({ genre: s.genre }) }, s.genre) : null, s.label ? el("a", { href: songs({ label: s.label }) }, s.label) : null].filter(Boolean), about = aboutLinks();
+  const aboutLinks = () => [s.album ? el("a", { href: albumHref(s) }, s.album) : null, s.year ? el("a", { href: songs({ from: s.year, to: s.year }) }, s.year) : null, s.genre ? el("a", { href: songs({ genre: s.genre }) }, s.genre) : null, s.label ? el("a", { href: songs({ label: s.label }) }, s.label) : null].filter(Boolean), about = aboutLinks();
   const fullAbout = aboutLinks(); // the same again for Full view, which shows it under the artist with the buttons, while the mouse moves
   view.replaceChildren(el("div", { class: "now-page" }, close, fxBarShown(), el("div", { class: "fx-title" }, el("strong", {}, s.title || s.file), el("span", {}, s.artist),
     fullAbout.length ? el("div", { class: "fx-about" }, fullAbout.flatMap((a, i) => (i ? [dot(), a] : [a]))) : null,
@@ -3307,7 +3315,8 @@ function showSong(s) { // everything on the page that goes with the song that's 
   $("#np-heart").setAttribute("aria-label", `Favourite ${songName(s) || s.file}`);
   paintHearts();
   $("#np-title").title = songName(s);
-  $("#np-artist").replaceChildren(...artistLinks(s), P.label ? ` · ${P.label}` : ""); // each name a link, then the playlist or album it's playing from
+  const from = P.label && fold(P.label).trim() !== fold(s.album).trim() ? P.label : ""; // the playlist or album it's playing from (its own album is there already)
+  $("#np-artist").replaceChildren(...[artistLinks(s), [albumLink(s)], [from]].map((p) => p.filter(Boolean)).filter((p) => p.length).flatMap((p, i) => (i ? [" · ", ...p] : p))); // each name a link, its album a link, then where it's playing from
   const c = $("#np-cover");
   c.replaceChildren(); c.className = `cover${s.cover ? "" : " blank"}`;
   c.append(s.cover ? el("img", { src: coverUrl(s), alt: "" }) : whiteLabel(s));
