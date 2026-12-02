@@ -619,6 +619,22 @@ class CuratingWhatWasBrought(WithDiscogs):
         self.assertEqual(set(collection.brought_links().values()), {next(s["id"] for s in collection.songs.values() if s["area"] == "library" and s["title"] == "DREAM")},
                          "so the playlists that stream it count your copy")
 
+    def test_one_of_yours_written_again_under_another_name_is_still_that_track(self):
+        self.brought("RomancePlanet - DREAM", ["RomancePlanet"], dict(title="DREAM", artists=["RomancePlanet"], album="EVOLUTION", released="2025-08-08"))
+        with mock.patch("pressling.samerec.same_recording", return_value=(True, dict(how="fingerprints match"))):
+            self.run_it()
+        renamed = os.path.join(os.path.dirname(self.dream), "RomancePlanet - Dream (Original Mix).mp3")
+        os.replace(self.dream, renamed)  # written again from the same download, under the name the record gives it (the old copy set aside)
+        self.rows = self.log_rows()
+        self.rows.append(dict(next(r for r in self.rows if webapp.norm(r["dest"]) == webapp.norm(self.dream)), dest=renamed, title="Dream (Original Mix)"))
+        self.save_log()
+        self.playlist(entry("DREAM", ["RomancePlanet"], 1, uri="spotify:track:" + next(iter(bring.read_record(self.paths)))))
+        collection = webapp.Collection(self.paths)
+        collection.refresh()
+        mine = next(s["id"] for s in collection.songs.values() if s["area"] == "library" and s["file"] == os.path.basename(renamed))
+        self.assertEqual(set(collection.brought_links().values()), {mine}, "the playlists that stream it still count your copy")
+        self.assertEqual(bring.rows(collection, "Euphoric Rave")["songs"][0]["said"], "The same recording as your RomancePlanet - Dream (Original Mix)")
+
     def test_one_only_named_like_a_song_of_yours_and_sounding_different_goes_in(self):
         self.song("Euro House", name="Tokyo Ghetto Pussy - To Another Galaxy (Galaxy Mix)", notes="")
         self.fake.add("Tokyo Ghetto Pussy", "Disco 2001", [("1", "To Another Galaxy", LENGTH), ("2", "Other", "4:00")], styles=("Euro House",), year=1995, descriptions=("Album",))

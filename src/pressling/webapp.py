@@ -863,6 +863,21 @@ class Collection:
                   for r in rows[-40:][::-1]]
         return dict(outcomes=kinds.most_common(), timeline=timeline, unit=unit, recent=recent, rows=len(rows))
 
+    def written_from(self):
+        """From the log, the copies written into your library: ({download: the latest copy written from it}, {copy: the download it was written from})."""
+        made, source = {}, {}
+        for r in self.log_rows:
+            if r.get("src") and r.get("dest") and ((r.get("status") or "") == "ok" or (r.get("status") or "").startswith("check")):
+                made[norm(r["src"])], source[norm(r["dest"])] = norm(r["dest"]), norm(r["src"])
+        return made, source
+
+    def copy_now(self, path):
+        """Where a copy in your library is today: that path while a song of yours is there, else the latest copy written from the same download (a song written
+        again under another name since). The path itself when the log knows nothing better."""
+        made, source = self.written_from()
+        p = norm(path)
+        return p if any(norm(s["_path"]) == p for s in self.songs.values() if s["area"] == "library") else made.get(source.get(p, ""), p)
+
     def brought_links(self):
         """{Spotify track: song id} for the songs in your library that Bring to local brought, followed through the log from the file it fetched to the copy in
         your library (the latest written from it). A song brought from Spotify is that very track, whatever it's called in your library. {} with nothing brought."""
@@ -870,11 +885,14 @@ class Collection:
         record = bring.read_record(self.paths) or {}
         if not record:
             return {}
-        made = {norm(r["src"]): norm(r["dest"]) for r in self.log_rows if r.get("src") and r.get("dest") and ((r.get("status") or "") == "ok" or (r.get("status") or "").startswith("check"))}
+        made, source = self.written_from()
         here = {norm(s["_path"]): s["id"] for s in self.songs.values() if s["area"] == "library"}
         links = {}
-        for track, e in record.items():  # (the copy written from its download, or the song of yours it turned out to be)
-            song = here.get(made.get(norm(e.get("file") or ""), "") or (norm(e["same_as"]) if isinstance(e.get("same_as"), str) else "")) if e.get("state") == "brought" else None
+        for track, e in record.items():  # (the copy written from its download, or the song of yours it turned out to be, under its name today)
+            twin = norm(e["same_as"]) if isinstance(e.get("same_as"), str) else ""
+            if twin not in here:  # written again under another name since it was noted: the latest copy from the same download
+                twin = made.get(source.get(twin, ""), twin)
+            song = here.get(made.get(norm(e.get("file") or ""), "") or twin) if e.get("state") == "brought" else None
             if song:
                 links[track] = song
                 said = str(e.get("title") or str(e.get("name") or "").partition(" - ")[2])  # and by its name and length, as a playlist kept without track ids knows it

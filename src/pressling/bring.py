@@ -191,10 +191,10 @@ def counts(found, record):
     return sorted(out, key=lambda p: (-p["left"], p["name"].casefold()))
 
 
-def _where(entry, inbox_songs):
-    """What became of a song brought before, in words for the person."""
+def _where(entry, inbox_songs, now_called=lambda path: os.path.splitext(os.path.basename(path))[0]):
+    """What became of a song brought before, in words for the person. `now_called` names a song of yours as it's called today."""
     if entry.get("same_as"):
-        return f"The same recording as your {os.path.splitext(os.path.basename(entry['same_as']))[0]}"
+        return f"The same recording as your {now_called(entry['same_as'])}"
     song = inbox_songs.get(webapp.norm(entry.get("file") or ""))
     if song and song["done"]:
         return "In your library"
@@ -212,12 +212,17 @@ def rows(collection, playlist):
     if not name:
         return None
     inbox_songs = {webapp.norm(s["_path"]): s for s in collection.songs.values() if s["area"] == "inbox"}
+    names = {webapp.norm(s["_path"]): s["file"] for s in collection.songs.values() if s["area"] == "library"}
+
+    def now_called(path):  # a song of yours by its name today: it may have been written again under another one since it was noted
+        return os.path.splitext(names.get(collection.copy_now(path)) or os.path.basename(path))[0]
+
     out = []
     for i in found["lists"][name]:
         state, entry, song = state_of(i, found, record), record.get(i) or {}, found["songs"][i]
         if state == "yours":
             continue
-        said = (_where(entry, inbox_songs) if state == "brought" else entry.get("why") or "No official upload on YouTube." if state == "none"
+        said = (_where(entry, inbox_songs, now_called) if state == "brought" else entry.get("why") or "No official upload on YouTube." if state == "none"
                 else f"Couldn't be fetched last time: {entry.get('why', '')}" if entry.get("state") == "failed" else "")
         url = str(entry.get("url") or "")
         out.append(dict(id=i, name=song_name(song), secs=song["secs"], state=state, said=said, url=url if WATCH.fullmatch(url) else ""))
