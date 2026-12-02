@@ -34,7 +34,7 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; "
        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 LAN_COOKIE = "curator_lan"
-PC_ONLY = {"/api/better/swap", "/api/settings/better", "/api/settings", "/api/settings/compare", "/api/settings/extras", "/api/settings/check", "/api/settings/pick", "/api/spotify/check", "/api/spotify/move", "/api/spotify/stream", "/api/spotify/send", "/api/export/copy", "/api/export/playlists",
+PC_ONLY = {"/api/better/swap", "/api/settings/better", "/api/settings", "/api/settings/compare", "/api/settings/extras", "/api/settings/check", "/api/settings/pick", "/api/spotify/check", "/api/spotify/move", "/api/spotify/stream", "/api/spotify/add", "/api/spotify/send", "/api/export/copy", "/api/export/playlists",
            "/api/bring/start", "/api/bring/stop"}  # choosing folders, writing files elsewhere, fetching songs and signing in to Spotify all happen on the computer
 ACTIONS = {"keep", "genre", "identify", "drop", "recheck", "better", "cover", "flag", "add", "added", "remove", "pick", "stream", "wrong", "game"}
 ANSWERS_CHANGED = "Another program changed your answers at that very moment, so this wasn't saved. Try again."  # `pressling apply`, say, taking away the ones it carried out
@@ -913,7 +913,7 @@ class Collection:
             from . import own_playlists, spotify, swap  # here because they need this module loaded first
             return dict(songs=songs, decisions=self.decisions, progress=self.progress(),
                         meta=dict(library=os.path.basename(os.path.normpath(self.paths["library"])), spotify=spotify.status(self.paths),
-                                  has_log=bool(self.log_rows), has_review=bool(self.paths["review"]), playlists=self.ideas_names, my_playlists=spotify.playable(self.songs.values(), self.saved_lists, self.brought_links()), own_playlists=own_playlists.listed(self), extras=extras_state(self),
+                                  has_log=bool(self.log_rows), has_review=bool(self.paths["review"]), playlists=self.ideas_names, my_playlists=spotify.playable(self.songs.values(), self.saved_lists, self.brought_links()), spotify_tracks={sid: e["uri"].rsplit(":", 1)[-1] for sid, e in spotify.known_tracks(self).items()}, own_playlists=own_playlists.listed(self), extras=extras_state(self),
                                   decisions_file=os.path.basename(self.paths["decisions"]), fetch=swap.setting()[0]))
 
     def decide(self, body):
@@ -1274,7 +1274,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self._let_in():
             return None
         route = self._route()
-        if route not in ("/api/better/swap", "/api/settings/better", "/api/decision", "/api/played", "/api/verified", "/api/settings", "/api/settings/compare", "/api/settings/extras", "/api/settings/check", "/api/settings/pick", "/api/spotify/check", "/api/spotify/move", "/api/spotify/stream", "/api/spotify/send", "/api/curate", "/api/curate/stop", "/api/export/list", "/api/export/copy", "/api/export/stop", "/api/export/playlists",
+        if route not in ("/api/better/swap", "/api/settings/better", "/api/decision", "/api/played", "/api/verified", "/api/settings", "/api/settings/compare", "/api/settings/extras", "/api/settings/check", "/api/settings/pick", "/api/spotify/check", "/api/spotify/move", "/api/spotify/stream", "/api/spotify/add", "/api/spotify/send", "/api/curate", "/api/curate/stop", "/api/export/list", "/api/export/copy", "/api/export/stop", "/api/export/playlists",
                          "/api/playlists/new", "/api/playlists/add", "/api/playlists/remove", "/api/playlists/move", "/api/playlists/rename", "/api/playlists/delete", "/api/playlists/import", "/api/playlists/describe",
                          "/api/bring/list", "/api/bring/start", "/api/bring/stop"):
             return self._reply(404, b"Not found")
@@ -1366,9 +1366,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             else:
                 answer = bring.start(self.server, body.get("playlist")) if route.endswith("/start") else bring.stop(self.server)
             return self._json(answer, 400 if answer.get("error") else 200)
-        if route in ("/api/spotify/check", "/api/spotify/move", "/api/spotify/stream", "/api/spotify/send"):
+        if route in ("/api/spotify/check", "/api/spotify/move", "/api/spotify/stream", "/api/spotify/add", "/api/spotify/send"):
             names = body.get("playlists")
-            if route.endswith("stream") and (not isinstance(names, list) or not 0 < len(names) <= 50 or not all(isinstance(n, str) and n for n in names)):
+            if route.endswith(("stream", "/add")) and (not isinstance(names, list) or not 0 < len(names) <= 50 or not all(isinstance(n, str) and n for n in names)):
                 return self._json(dict(error="Choose at least one playlist."), 400)
             if not self.server.spotify_lock.acquire(blocking=False):
                 return self._json(dict(arrived=0, missing=0, moved=0, added=0, message="Already talking to Spotify."))
@@ -1376,6 +1376,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 from . import spotify
                 if route.endswith("stream"):
                     return self._json(spotify.run_stream(self.server, body.get("id"), list(dict.fromkeys(names))))
+                if route.endswith("/add"):
+                    return self._json(spotify.run_add(self.server, body.get("id"), list(dict.fromkeys(names))))
                 if route.endswith("send"):
                     return self._json(spotify.run_send(self.server, body.get("list")))
                 return self._json(spotify.run(self.server) if route.endswith("check") else spotify.run_gather(self.server))

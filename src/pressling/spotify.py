@@ -783,19 +783,8 @@ def gather(client, collection):
     return dict(moved=moved, message=" ".join(parts) or "Nothing needed moving.")
 
 
-def add_streamed(client, collection, song_id, names):
-    """You've listened and it's the same song: add Spotify's version to these playlists. Your file stays where it is until you say otherwise."""
-    paths = collection.paths
-    until = _wait_until(paths)
-    if until:
-        return dict(added=0, message=f"Spotify asked to wait until {until:%H:%M}. Try again after that.")
-    collection.refresh()
-    song = collection.songs.get(str(song_id))
-    if not song:
-        return dict(added=0, message="This song has moved since the page was loaded. Refresh the page and try again.")
-    uri = str(((read_hits(paths).get(song["key"]) or {}).get("hit") or {}).get("uri") or "")
-    if not re.fullmatch(r"spotify:track:[A-Za-z0-9]{10,40}", uri):
-        return dict(added=0, message="Spotify's match for this song has gone. Press Check Spotify again.")
+def _add_to_playlists(client, names, uri):
+    """Add one Spotify track to these playlists of yours: (added, already there, not found, refused, why it stopped)."""
     client.allow_changes()
     added, already, missing, refused, stopped = [], [], [], [], ""
     try:
@@ -819,14 +808,10 @@ def add_streamed(client, collection, song_id, names):
     finally:
         if not client.access:
             client.scope = SCOPES
-    problem = None
-    if added or already:
-        now, name = datetime.datetime.now().isoformat(timespec="seconds"), f"{song['artist']} - {song['title']}".strip(" -")
+    return added, already, missing, refused, stopped
 
-        def change(current):
-            current[f"spotify:{song['key']}"] = dict(kind="spotify", action="stream", song=name, file=song["key"], genre="", note="\n".join(added + already), at=now)
-            current.setdefault(f"waiting:{song['key']}", dict(kind="waiting", action="drop", song=name, file=song["key"], genre="", note="On Spotify", at=now))
-        problem = collection.update_answers(change)
+
+def _added_words(added, already, missing, refused, stopped, problem=None):
     parts = [stopped] if stopped else []
     if added:
         parts.append("Added to " + ", ".join(added) + ".")
@@ -838,7 +823,91 @@ def add_streamed(client, collection, song_id, names):
         parts.append("Spotify wouldn't let these be changed: " + ", ".join(refused) + ".")
     if problem:
         parts.append(problem)
-    return dict(added=len(added), message=" ".join(parts) or "Nothing was added.")
+    return " ".join(parts) or "Nothing was added."
+
+
+def add_streamed(client, collection, song_id, names):
+    """You've listened and it's the same song: add Spotify's version to these playlists. Your file stays where it is until you say otherwise."""
+    paths = collection.paths
+    until = _wait_until(paths)
+    if until:
+        return dict(added=0, message=f"Spotify asked to wait until {until:%H:%M}. Try again after that.")
+    collection.refresh()
+    song = collection.songs.get(str(song_id))
+    if not song:
+        return dict(added=0, message="This song has moved since the page was loaded. Refresh the page and try again.")
+    uri = str(((read_hits(paths).get(song["key"]) or {}).get("hit") or {}).get("uri") or "")
+    if not re.fullmatch(r"spotify:track:[A-Za-z0-9]{10,40}", uri):
+        return dict(added=0, message="Spotify's match for this song has gone. Press Check Spotify again.")
+    added, already, missing, refused, stopped = _add_to_playlists(client, names, uri)
+    problem = None
+    if added or already:
+        now, name = datetime.datetime.now().isoformat(timespec="seconds"), f"{song['artist']} - {song['title']}".strip(" -")
+
+        def change(current):
+            current[f"spotify:{song['key']}"] = dict(kind="spotify", action="stream", song=name, file=song["key"], genre="", note="\n".join(added + already), at=now)
+            current.setdefault(f"waiting:{song['key']}", dict(kind="waiting", action="drop", song=name, file=song["key"], genre="", note="On Spotify", at=now))
+        problem = collection.update_answers(change)
+    return dict(added=len(added), message=_added_words(added, already, missing, refused, stopped, problem))
+
+
+TRACK = re.compile(r"spotify:track:[A-Za-z0-9]{10,40}")
+
+
+def known_tracks(collection):
+    """{song id: its Spotify track, as a playlist entry} for the songs whose very track Pressling knows: one of yours brought from it; one of your library's
+    in one of your playlists as Spotify's own copy (by name and length, as `playable` counts it there); or one Check Spotify matched that you said is the
+    same. A search match nobody has listened to isn't one. The page links these, and adds Spotify's own copy of them to a playlist for you."""
+    from . import bring  # here because it needs this module loaded first
+    out, record, by_id = {}, bring.read_record(collection.paths) or {}, collection.songs
+    for track, sid in collection.brought_links().items():
+        e = record.get(track)
+        if e and sid in by_id and TRACK.fullmatch(f"spotify:track:{track}"):
+            out.setdefault(sid, dict(name=str(e.get("title") or str(e.get("name") or "").partition(" - ")[2]), artists=bring.credit_of(e), album="",
+                                     secs=e.get("secs") or 0, local=False, uri=f"spotify:track:{track}"))
+    index = {}
+    for s in by_id.values():
+        if s["area"] == "library":
+            key = ("", _plain(os.path.splitext(s["file"])[0])) if s.get("_tagless") else (_plain(s["artist"]), _plain(s["title"]))
+            index.setdefault(key, []).append(s)
+    for playlist in (collection.saved_lists or {}).values():
+        for e in (playlist.get("entries") if isinstance(playlist, dict) else None) or []:
+            if not isinstance(e, dict) or e.get("local") or not TRACK.fullmatch(str(e.get("uri") or "")):
+                continue
+            key, secs = _entry_name(e)
+            near = [s for s in index.get(key, []) if secs and s["secs"] and abs(s["secs"] - secs) <= MAY_BE_GAP_S]
+            if near:
+                out.setdefault(min(near, key=lambda s: abs(s["secs"] - secs))["id"], dict(e))
+    hits = read_hits(collection.paths) or {}
+    for s in by_id.values():
+        hit = (hits.get(s["key"]) or {}).get("hit") or {}
+        said = (collection.decisions or {}).get(f"spotify:{s['key']}") or {}
+        if said.get("action") == "stream" and TRACK.fullmatch(str(hit.get("uri") or "")):
+            out.setdefault(s["id"], dict(name=s["title"], artists=[s["artist"]], album="", secs=round(s["secs"] or 0), local=False, uri=hit["uri"]))
+    return out
+
+
+def add_known(client, collection, song_id, names):
+    """Add Spotify's own copy of a song to these playlists of yours, when Pressling knows its very track (known_tracks). Spotify doesn't let apps add your
+    file, but it takes its own copy. Your file stays where it is. The saved playlists get the song at once, so the page counts it there; the next Check
+    Spotify reads the playlist again anyway, since Spotify gives a changed one a new snapshot."""
+    paths = collection.paths
+    until = _wait_until(paths)
+    if until:
+        return dict(added=0, message=f"Spotify asked to wait until {until:%H:%M}. Try again after that.")
+    collection.refresh()
+    entry = known_tracks(collection).get(str(song_id))
+    if not entry:
+        return dict(added=0, message="Pressling doesn't know this song's track on Spotify. Put it on your to-do instead, to drag your file in.")
+    added, already, missing, refused, stopped = _add_to_playlists(client, names, entry["uri"])
+    if added:
+        cache = _read_cache(paths)
+        if cache:
+            for p in cache.values():
+                if isinstance(p, dict) and p.get("name") in added and isinstance(p.get("entries"), list):
+                    p["entries"].append(dict(entry, local=False))
+            _write_cache(paths, cache)
+    return dict(added=len(added), message=_added_words(added, already, missing, refused, stopped))
 
 
 def send_playlist(client, collection, list_id):
@@ -927,6 +996,11 @@ def run_gather(server):
 def run_stream(server, song_id, names):
     """Answer the page's button for adding Spotify's version of a song to playlists."""
     return _with_client(server, lambda client, collection: add_streamed(client, collection, song_id, names))
+
+
+def run_add(server, song_id, names):
+    """Answer Add to playlist for a Spotify playlist, for a song whose very track Pressling knows."""
+    return _with_client(server, lambda client, collection: add_known(client, collection, song_id, names))
 
 
 def run_send(server, list_id):

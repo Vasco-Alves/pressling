@@ -528,6 +528,14 @@ kbd { padding: 1px 5px; border-radius: var(--r-xs); background: var(--surface-3)
 .modal-row:hover:not(:disabled) { background: var(--surface-2); }
 .modal-row em { flex: none; margin-left: auto; font-style: normal; font-size: 12px; color: var(--ink-3); }
 .modal-pair { display: flex; flex: none; align-items: center; gap: 6px; padding-right: 8px; } /* a row that can also take the song back out */
+.modal-head { margin: 12px 0 4px; font-size: 13px; font-weight: 600; color: var(--ink-2); } /* Your playlists, On Spotify */
+.modal.two-lists { max-height: min(720px, calc(100dvh - 48px)); } /* Add to playlist with Spotify's playlists as well: room for both lists */
+.modal.two-lists .modal-in { overflow-y: auto; } /* (on a very short window the whole box scrolls) */
+.modal.two-lists .modal-list.own { flex: none; max-height: min(212px, 28dvh); } /* yours: about six rows, then it scrolls */
+.modal.two-lists .modal-list.on-spotify { flex: 1 1 auto; min-height: 104px; } /* Spotify's take the rest */
+.find-on { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 12px 0 2px; font-size: 13px; color: var(--ink-3); } /* where else the song is: quiet links, not buttons */
+.find-on-link { display: inline-flex; align-items: center; gap: 5px; color: var(--ink-2); text-decoration: none; }
+.find-on-link:hover, .find-on-link:focus-visible { color: var(--ink); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
 .modal-pair .modal-row { flex: 1; min-width: 0; }
 .modal-pair .btn { flex: none; }
 .modal-said { color: var(--serious); font-size: 13px; }

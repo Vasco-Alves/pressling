@@ -401,7 +401,7 @@ class FromThePage(WithPlaylists):
 
 
 class SpotifysOwnCopy(WithPlaylists):
-    """A song brought from Spotify is that very track, whatever it's called in your library: its playlists play it, the Add to Spotify box says Spotify's own copy
+    """A song brought from Spotify is that very track, whatever it's called in your library: its playlists play it, Add to playlist says Spotify's own copy
     is in them already, and Check Spotify and Send to Spotify count it as there. Adding your file as well would put the song in twice."""
 
     def setUp(self):
@@ -427,7 +427,7 @@ class SpotifysOwnCopy(WithPlaylists):
 
     def test_the_page_knows_its_spotifys_own_copy_that_is_there(self):
         rave = next(p for p in self.collection.snapshot()["meta"]["my_playlists"] if p["name"] == RAVE)
-        self.assertIn(self.sid, rave["streamed"], "the Add to Spotify box says so, and adding your file is greyed out")
+        self.assertIn(self.sid, rave["streamed"], "Add to playlist says so, and adding your file is greyed out")
         have = next(s["id"] for s in self.collection.songs.values() if s["title"] == "Have It")
         self.assertIn(have, rave["ids"])
         self.assertNotIn(have, rave["streamed"], "the playlist has your file itself as well, as a local entry")

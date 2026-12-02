@@ -37,6 +37,8 @@ const ICONS = {
   repeat: "M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3", upnext: "M4 6h16M4 12h9M4 18h9M16 12.500v7l5.500-3.500z",
   kick: "M3 12h4l2.500-7 4 14 2.500-7h5", flash: "M13 3 5 14h6l-1 7 8-11h-6z", screen: "M3 5h18v12H3zM8 21h8M12 17v4", heart: "M12 20.500s-7.500-4.600-9.200-9.200C1.700 8.200 3.600 5 6.800 5c2.200 0 3.900 1.200 5.200 3 1.300-1.800 3-3 5.200-3 3.200 0 5.100 3.200 4 6.300-1.700 4.600-9.200 9.200-9.200 9.200z", sparkle: "M11 4l1.800 5.700L18.500 11.500l-5.700 1.800L11 19l-1.800-5.700L3.500 11.500l5.700-1.800zM19 3v4M17 5h4", grip: "M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01", fade: "M3 6c7 0 11 12 18 12M3 18c7 0 11-12 18-12", radio: "M12 13.5a1.500 1.500 0 1 0 0-3 1.500 1.500 0 0 0 0 3zM8.200 8a5.500 5.500 0 0 0 0 8M15.800 8a5.500 5.500 0 0 1 0 8M5.200 5a10 10 0 0 0 0 14M18.800 5a10 10 0 0 1 0 14", plus: "M12 5v14M5 12h14", minus: "M5 12h14", rec: "M12 6.500a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11z", code: "M8 7l-5 5 5 5M16 7l5 5-5 5M13.500 5l-3 14", import: "M12 4v11M8 11l4 4 4-4M5 14v5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5", chevron: "M6 9l6 6 6-6", expand: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5", even: "M6 9v6M10 9v6M14 9v6M18 9v6M3 5h18M3 19h18", user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.500 20a7.500 7.500 0 0 1 15 0",
   morph: "M4 12a8 8 0 0 1 8-8h8v8a8 8 0 0 1-8 8H4zM9 12h6", pin: "M9 4h6M10 4v6l-3 4h10l-3-4V4M12 14v6", disc: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z", tag: "M4 4h7.5l8.500 8.500-7.500 7.500L4 11.500zM8 8h.01", export: "M12 15V4M8 8l4-4 4 4M5 14v5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5",
+  youtube: "M2.5 12c0-2.6.2-4.3.5-5.2.3-1 1-1.6 2-1.8C6.6 4.7 9.4 4.5 12 4.5s5.4.2 7 .5c1 .2 1.7.8 2 1.8.3.9.5 2.6.5 5.2s-.2 4.3-.5 5.2c-.3 1-1 1.6-2 1.8-1.6.3-4.4.5-7 .5s-5.4-.2-7-.5c-1-.2-1.7-.8-2-1.8-.3-.9-.5-2.6-.5-5.2zM10 9.2v5.6l4.8-2.8z",
+  spotify: "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18zM7.4 9.4c3.3-1 6.9-.7 9.6.9M8 12.4c2.7-.8 5.6-.5 7.9.8M8.7 15.3c2.1-.5 4.2-.3 6 .6", // Find it on
 };
 const FILLED = new Set(["play", "pause", "prev", "next", "dots"]);
 function icon(name, size = 18, cls) {
@@ -1580,7 +1582,9 @@ function addToList(ids, what) { // one song or a whole list, into a playlist you
     toast(`Added ${plural(r.added, "song")} to ${p.name}.${r.already ? ` ${fmt(r.already)} ${r.already === 1 ? "was" : "were"} already in it.` : ""}`);
     if (new URLSearchParams(location.hash.split("?")[1] || "").get("playlist") === OWN + p.id) route();
   };
-  modal(`Add ${what} to a local playlist`, (box) => {
+  const one = ids.length === 1 ? S.byId.get(ids[0]) : null, spotify = !!one && canSpotify(one); // one song: its Spotify playlists are here too
+  modal(spotify ? `Add ${what} to a playlist` : `Add ${what} to a local playlist`, (box) => {
+    if (spotify) box.classList.add("two-lists");
     const said = el("p", { class: "modal-said", role: "alert" });
     const name = el("input", { type: "text", maxlength: 100, placeholder: "Name for a new playlist", "aria-label": "Name for a new playlist", spellcheck: "false", autocomplete: "off" });
     const make = async () => {
@@ -1611,7 +1615,9 @@ function addToList(ids, what) { // one song or a whole list, into a playlist you
         if (new URLSearchParams(location.hash.split("?")[1] || "").get("playlist") === OWN + p.id) route();
       } }, icon("minus", 14), "Take out"));
     });
-    return [el("div", { class: "inline-form" }, name, el("button", { class: "btn small", type: "button", onclick: make }, "Make it")), rows.length ? el("div", { class: "modal-list" }, rows) : null, said];
+    const fromSpotify = (words, again) => { box.close(); toast(words); if (again) safeLoad().then((ok) => ok && route()); }; // (Spotify's own copy went in: the page reads the playlist again)
+    return [el("div", { class: "inline-form" }, name, el("button", { class: "btn small", type: "button", onclick: make }, "Make it")), spotify ? el("h3", { class: "modal-head" }, "Your playlists") : null,
+      rows.length ? el("div", { class: "modal-list own" }, rows) : null, said, ...(spotify ? spotifySection(one, fromSpotify) : [])];
   });
 }
 /* Favourites: a playlist like any other, with a button of its own. So it plays, exports and goes to Spotify the same way. */
@@ -1643,30 +1649,37 @@ async function toggleFavourite(s, button) {
 const heartClick = (s) => (e) => { e.stopPropagation(); toggleFavourite(s, e.currentTarget); };
 const favButton = (s) => { const on = isFavourite(s); return el("button", { class: `btn small heart${on ? " on" : ""}`, type: "button", title: heartTitle(on), "aria-pressed": String(on), dataset: { heart: s.id }, onclick: heartClick(s) }, icon("heart", 14), "Favourite"); };
 const listButton = (ids, what) => el("button", { class: "btn small", type: "button", onclick: () => addToList(ids, what) }, icon("plus", 14), "Add to playlist");
-function addToSpotify(s) { // Spotify doesn't let apps add or remove local files, so this only puts the song on your to-do: to drag into a playlist, or to take out of one
+function spotifySection(s, done) { // a song's Spotify playlists, in Add to playlist: when Pressling knows its very track, Spotify's own copy goes in for you; otherwise your file goes on your to-do, to drag in
   const names = (S.meta.spotify || {}).playlists || [], on = new Set(S.inSpotify.get(s.id) || []), streamed = new Set((S.streamedIn && S.streamedIn.get(s.id)) || []), said = S.decisions[`playlist:${s.key}`], waiting = said && said.action === "add" ? lines(said.note) : [], gone = S.decisions[`unlist:${s.key}`], leaving = gone && gone.action === "remove" ? lines(gone.note) : [];
-  modal(`Add ${songName(s) || s.file} to a Spotify playlist`, (box) => {
-    const find = el("input", { type: "text", placeholder: "Find a playlist", "aria-label": "Find a playlist", spellcheck: "false", autocomplete: "off" }), list = el("div", { class: "modal-list" });
-    const done = (words) => { box.close(); toast(words); };
-    const row = (n) => {
-      const out = leaving.includes(n), there = on.has(n) && !out, queued = waiting.includes(n);
-      const add = el("button", { class: "modal-row", type: "button", disabled: there || queued || out, onclick: async () => {
+  const known = (S.meta.spotify_tracks || {})[s.id];
+  const find = el("input", { type: "text", placeholder: "Find a Spotify playlist", "aria-label": "Find a Spotify playlist", spellcheck: "false", autocomplete: "off" }), list = el("div", { class: "modal-list on-spotify" });
+  const row = (n) => {
+    const out = leaving.includes(n), there = on.has(n) && !out, queued = waiting.includes(n);
+    const add = el("button", { class: "modal-row", type: "button", disabled: there || queued || out, onclick: async (e) => {
+      const button = e.currentTarget;
+      if (!known) {
         if (await decide(s, "playlist", "add", { note: [...waiting, n].join("\n") })) done(`It's on your Spotify to-do, for you to drag into ${n}.`);
-      } }, el("span", {}, n), there ? el("em", { title: streamed.has(n) ? "Adding your file too would put the song in it twice" : null }, streamed.has(n) ? "Spotify's own copy is in it" : "already on it") : queued ? el("em", {}, "on your to-do") : out ? el("em", {}, "to take out") : null);
-      const other = queued ? el("button", { class: "btn small", type: "button", title: `Take it off your to-do, so it doesn't go into ${n}`, onclick: async () => { const rest = waiting.filter((x) => x !== n); if (await decide(s, "playlist", rest.length ? "add" : null, { note: rest.join("\n") })) done(`It won't go into ${n}.`); } }, "Never mind")
-        : out ? el("button", { class: "btn small", type: "button", title: `Leave it in ${n} after all`, onclick: async () => { const rest = leaving.filter((x) => x !== n); if (await decide(s, "unlist", rest.length ? "remove" : null, { note: rest.join("\n") })) done(`It stays in ${n}.`); } }, "Keep it")
-        : there ? el("button", { class: "btn small", type: "button", title: `Put it on your to-do, to take out of ${n}`, onclick: async () => { if (await decide(s, "unlist", "remove", { note: [...leaving, n].join("\n") })) done(`It's on your Spotify to-do, for you to take out of ${n}.`); } }, icon("minus", 14), "Take out")
-        : null;
-      return other ? el("div", { class: "modal-pair" }, add, other) : add;
-    };
-    const paint = () => list.replaceChildren(...names.filter((n) => fold(n).includes(fold(find.value))).map(row));
-    find.addEventListener("input", paint);
-    paint();
-    return [el("p", { class: "note" }, "Spotify doesn't let apps add or remove local files, so this goes on your Spotify to-do, for you to drag the song in or take it out yourself."), find, list];
-  });
+        return;
+      }
+      button.disabled = true; // Spotify's own copy, added for you
+      const r = await post("/api/spotify/add", { id: s.id, playlists: [n] });
+      if (r.error) { button.disabled = false; return toast(r.error); }
+      done(r.message || `Added to ${n}.`, true);
+    } }, el("span", {}, n), there ? el("em", { title: streamed.has(n) ? "Adding your file too would put the song in it twice" : null }, streamed.has(n) ? "Spotify's own copy is in it" : "already on it") : queued ? el("em", {}, "on your to-do") : out ? el("em", {}, "to take out")
+      : el("span", { class: "modal-add" }, icon(known ? "plus" : "listadd", 13), known ? "Add" : "To-do"));
+    const other = queued ? el("button", { class: "btn small", type: "button", title: `Take it off your to-do, so it doesn't go into ${n}`, onclick: async () => { const rest = waiting.filter((x) => x !== n); if (await decide(s, "playlist", rest.length ? "add" : null, { note: rest.join("\n") })) done(`It won't go into ${n}.`); } }, "Never mind")
+      : out ? el("button", { class: "btn small", type: "button", title: `Leave it in ${n} after all`, onclick: async () => { const rest = leaving.filter((x) => x !== n); if (await decide(s, "unlist", rest.length ? "remove" : null, { note: rest.join("\n") })) done(`It stays in ${n}.`); } }, "Keep it")
+      : there ? el("button", { class: "btn small", type: "button", title: `Put it on your to-do, to take out of ${n}`, onclick: async () => { if (await decide(s, "unlist", "remove", { note: [...leaving, n].join("\n") })) done(`It's on your Spotify to-do, for you to take out of ${n}.`); } }, icon("minus", 14), "Take out")
+      : null;
+    return other ? el("div", { class: "modal-pair" }, add, other) : add;
+  };
+  const paint = () => list.replaceChildren(...names.filter((n) => fold(n).includes(fold(find.value))).map(row));
+  find.addEventListener("input", paint);
+  paint();
+  return [el("h3", { class: "modal-head" }, "On Spotify"),
+    el("p", { class: "note" }, known ? "Spotify has this very song, so its own copy goes in." : "Spotify doesn't let apps add your file, so it goes on your Spotify to-do, for you to drag in."), find, list];
 }
 const canSpotify = (s) => s.area === "library" && ((S.meta.spotify || {}).playlists || []).length > 0;
-const spotifyButton = (s) => (canSpotify(s) ? el("button", { class: "btn small", type: "button", title: "Put it on your to-do, to drag into a Spotify playlist or take out of one", onclick: () => addToSpotify(s) }, icon("listadd", 14), "Add to Spotify") : null);
 const newListButton = () => el("button", { class: "btn primary small", type: "button", onclick: () => nameBox("New playlist", "Make it", "", async (name) => {
   const r = await post("/api/playlists/new", { name });
   if (r.error) return r.error;
@@ -2361,6 +2374,19 @@ const siteOf = (link) => { // which known site a link really goes to: read from 
   return /(^|\.)discogs\.com$/.test(host) ? "discogs" : /(^|\.)musicbrainz\.org$/.test(host) ? "musicbrainz" : /(^|\.)(youtube\.com|youtu\.be)$/.test(host) ? "youtube" : "";
 };
 const sourceName = (link) => ({ discogs: "Open on Discogs", musicbrainz: "Open on MusicBrainz", youtube: "Open the upload" })[siteOf(link)] || "Open the source";
+function findItOn(s) { // where else this very song is: a link only when Pressling knows that very page (Discogs is searched for when it doesn't)
+  const out = [], seen = new Set(), site = siteOf(s.link), shop = shopLink(s);
+  const put = (label, href, ic) => { if (href && !seen.has(href)) { seen.add(href); out.push({ label, href, icon: ic }); } };
+  if (site === "discogs") put("Discogs", s.link, "disc");
+  if (shop) put(/\/sell\//.test(shop.href) ? "Buy" : "Search Discogs", shop.href, /\/sell\//.test(shop.href) ? "bag" : "search");
+  if (site === "musicbrainz") put("MusicBrainz", s.link, "link");
+  put("YouTube", site === "youtube" ? s.link : (/downloaded from (https:\/\/(?:www\.)?youtube\.com\/watch\?v=[\w-]{11})/.exec(s.notes || "") || [])[1], "youtube"); // its upload, or the one it was downloaded from
+  if (s.link && !site) { let host = ""; try { host = new URL(s.link).hostname.replace(/^www\./, ""); } catch { host = ""; } put(host, s.link, "link"); } // a Bandcamp page, say
+  const track = (S.meta.spotify_tracks || {})[s.id];
+  if (track) put("Spotify", `https://open.spotify.com/track/${track}`, "spotify");
+  return out;
+}
+const findLine = (s) => { const links = findItOn(s); return links.length ? el("div", { class: "find-on" }, el("span", { class: "find-on-label" }, "Find it on"), links.map((l) => el("a", { class: "find-on-link", href: l.href, target: "_blank", rel: "noreferrer noopener" }, icon(l.icon, 14), l.label))) : null; };
 function shopLink(s) { // the record's own listings when Discogs knows it, otherwise a search that can find it
   const m = /discogs\.com\/(release|master)\/(\d+)/.exec(s.link || "");
   if (m) return { href: m[1] === "release" ? `https://www.discogs.com/sell/release/${m[2]}` : `https://www.discogs.com/sell/list?master_id=${m[2]}&format=Vinyl`, label: "Buy on Discogs", icon: "bag" };
@@ -2472,8 +2498,7 @@ function paintPanel() {
     return;
   }
   const isNow = now && now.id === s.id;
-  const linkName = sourceName(s.link);
-  const shop = shopLink(s), flagBox = el("div");
+  const flagBox = el("div");
   const paint = () => {
     const flag = S.decisions[`flag:${s.key}`];
     flagBox.replaceChildren(flag ? el("div", { class: "decided" }, icon("flag", 15), el("span", {}, flag.note ? `Flagged: ${flag.note}` : "Flagged for another look"),
@@ -2496,9 +2521,8 @@ function paintPanel() {
     el("div", { class: "actions" },
       isNow ? null : el("button", { class: "btn primary small", type: "button", onclick: () => (S.list.includes(s.id) ? playFrom(s.id) : playQueue([s.id], 0, "")) }, icon("play", 14), "Play"),
       isNow ? null : queueButtons([s.id]),
-      favButton(s), listButton([s.id], songName(s) || s.file), spotifyButton(s), radioButton(s),
-      s.link ? el("a", { class: "btn small", href: s.link, target: "_blank", rel: "noreferrer noopener" }, icon("link", 14), linkName) : null,
-      shop ? el("a", { class: "btn small", href: shop.href, target: "_blank", rel: "noreferrer noopener" }, icon(shop.icon, 14), shop.label) : null),
+      favButton(s), listButton([s.id], songName(s) || s.file), radioButton(s)),
+    findLine(s),
     queueList(s), recordList(s), songFacts(s),
     s.area === "library" && extra("curator") ? [el("h3", {}, "How sure"), howSure(s)] : null,
     s.was && s.was !== s.file && extra("curator") ? [el("h3", {}, "Your file was called"), el("div", { class: "box" }, s.was)] : null,
@@ -2545,7 +2569,7 @@ function pageNow() {
   const fullAbout = aboutLinks(); // the same again for Full view, which shows it under the artist with the buttons, while the mouse moves
   view.replaceChildren(el("div", { class: "now-page" }, close, fxBarShown(), el("div", { class: "fx-title" }, el("strong", {}, s.title || s.file), el("span", {}, s.artist),
     fullAbout.length ? el("div", { class: "fx-about" }, fullAbout.flatMap((a, i) => (i ? [dot(), a] : [a]))) : null,
-    el("div", { class: "actions fx-actions" }, favButton(s), listButton([s.id], songName(s) || s.file), spotifyButton(s))),
+    el("div", { class: "actions fx-actions" }, favButton(s), listButton([s.id], songName(s) || s.file))),
     el("div", { class: "now-stage" },
       mediumOf(s) === "cd" ? el("div", { class: "sleeve cd now" }, fill(disc(s, "cd"), {}, [laser()]), hinge("cd"), stuck(coverEl(s), [s])) // no tonearm on a CD: a laser reads it
         : mediumOf(s) === "tape" ? el("div", { class: "sleeve tape now" }, disc(s, "tape"), hinge("tape"), stuck(coverEl(s), [s])) // a cassette's reels show how far in it is
@@ -2558,7 +2582,7 @@ function pageNow() {
         el("div", { class: "now-about" }, about.flatMap((a, i) => (i ? [dot(), a] : [a]))),
         el("div", { class: "actions" }, favButton(s), listButton([s.id], songName(s) || s.file), radioButton(s, "now-radio"), moreButton([["Song details", "tag", () => { openNext = s.id; closeNow(); }], // the main ones in one row, the rest under More
           narrowNow.matches ? ["Start radio", "radio", () => startRadio(s)] : null, // (on a phone Start radio goes there too: style.css hides its button)
-          canSpotify(s) ? ["Add to Spotify", "listadd", () => addToSpotify(s)] : null, s.link ? [sourceName(s.link), "link", () => window.open(s.link, "_blank", "noopener,noreferrer")] : null]))),
+s.link ? [sourceName(s.link), "link", () => window.open(s.link, "_blank", "noopener,noreferrer")] : null]))),
       el("div", { class: "wave-box wave-big", dataset: { bars: 300 } }, waveShape("wave-rest"), waveShape("wave-done"), place)),
     el("div", { class: "now-queue", id: "now-queue" })));
   paintNowQueue();
