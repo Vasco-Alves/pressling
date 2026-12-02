@@ -537,7 +537,10 @@ function comparator({ key, dir }) {
     return (c || fold(a.title).localeCompare(fold(b.title))) * dir;
   };
 }
-const NEWEST_FIRST = { plays: "Most played first", played: "Last played first", added: "Newest in your library first" };
+const NEWEST_FIRST = { plays: "Most played first", played: "Last played first", added: "Newest in your library first" }; // the orders that start with the biggest or latest
+const SORT_WORDS = { artist: ["Artist, A to Z", "Artist, Z to A"], added: ["Oldest in your library", "Newest in your library"], played: ["Played longest ago", "Last played"], plays: ["Least played", "Most played"], year: ["Year, oldest first", "Year, newest first"], album: ["Album, A to Z", "Album, Z to A"], genre: ["Genre, A to Z", "Genre, Z to A"], secs: ["Shortest first", "Longest first"], kbps: ["Lowest quality first", "Best quality first"], trust: ["Most sure first", "Least sure first"], playlist: ["Playlist order", "Playlist order, turned round"] }; // each order in words: rising, then falling
+const SORT_CHOICES = [["artist", 1], ["added", -1], ["played", -1], ["plays", -1], ["year", -1], ["year", 1], ["album", 1], ["genre", 1], ["secs", -1], ["kbps", -1], ["trust", 1]]; // the Songs page's Sort menu
+const sortWords = ({ key, dir }) => (SORT_WORDS[key] || [key, key])[dir > 0 ? 0 : 1];
 function pageSongs(params) {
   const f = {}; for (const k of ["q", "genre", "decade", "trust", "album", "artist", "label", "playlist", "country", "from", "to", "spotify"]) f[k] = params.get(k) || "";
   if (!extra("curator")) f.trust = ""; // an old link can't filter by something that isn't shown
@@ -591,8 +594,8 @@ function pageSongs(params) {
     S.list = list.map((s) => s.id);
     paintHead(list);
     chips.replaceChildren(...[["playlist", "Playlist"], ["album", "Album"], ["artist", "Artist"], ["label", "Label"], ["country", "Country"]].filter(([k]) => f[k]).map(([k, w]) => chipOff(`${w}: ${k === "playlist" ? listName(f[k]) : f[k]}`, () => { f[k] = ""; update(); })),
-      ...(f.from ? [chipOff(f.from === f.to ? `Year: ${f.from}` : `Years: ${f.from}–${f.to}`, () => { f.from = f.to = ""; update(); })] : []),
-      ...(NEWEST_FIRST[S.sort.key] && S.sort.dir < 0 ? [chipOff(NEWEST_FIRST[S.sort.key], () => { S.sort = { key: "artist", dir: 1 }; update(); })] : []));
+      ...(f.from ? [chipOff(f.from === f.to ? `Year: ${f.from}` : `Years: ${f.from}–${f.to}`, () => { f.from = f.to = ""; update(); })] : [])); // (the order is the Sort menu's to show)
+    paintSort();
     const own = ownList(f.playlist);
     if (!list.length) { // and when a search or a filter is why, a way back out of it (a playlist stays chosen: it's what you're looking in)
       const searched = !!f.q.trim(), narrowed = ["genre", "decade", "trust", "spotify", "album", "artist", "label", "country", "from", "to"].some((k) => f[k]);
@@ -608,6 +611,12 @@ function pageSongs(params) {
   const decades = tally(inScope().map((s) => (s.year ? String(Math.floor(+s.year / 10) * 10) : ""))).sort((a, b) => +a[0] - +b[0]);
   const onLists = inScope().filter((s) => S.inSpotify.has(s.id)).length;
   const search = el("input", { type: "search", placeholder: "Search artist, title, album…", value: f.q, "aria-label": "Search", id: "song-search", oninput: (e) => { f.q = e.target.value; update(); } });
+  const sorter = el("select", { "aria-label": "Sort", onchange: (e) => { const [key, dir] = e.target.value.split(":"); S.sort = { key, dir: +dir }; update(); } });
+  const paintSort = () => { // the orders to pick from, the one in use picked: a playlist's own order in a playlist, and whatever order a column's heading made
+    const choices = [...(f.playlist ? [["playlist", 1]] : []), ...SORT_CHOICES.filter(([k]) => k !== "trust" || extra("curator"))];
+    if (!choices.some(([k, d]) => k === S.sort.key && d === S.sort.dir)) choices.push([S.sort.key, S.sort.dir]);
+    sorter.replaceChildren(...choices.map(([key, dir]) => el("option", { value: `${key}:${dir}`, selected: key === S.sort.key && dir === S.sort.dir }, sortWords({ key, dir }))));
+  };
   const toggle = el("div", { class: "view-toggle", role: "group", "aria-label": "View" });
   const paintToggle = () => toggle.replaceChildren(
     el("button", { type: "button", class: S.songView === "list" ? "on" : "", "aria-label": "List", title: "List", onclick: () => { S.songView = "list"; paintToggle(); update(); } }, icon("rows", 16)),
@@ -623,7 +632,7 @@ function pageSongs(params) {
       pick("Decade", "decade", [["", "All years"], ...decades.map(([d, c]) => [d, `${d}s (${c})`]), ["none", "No year"]]),
       extra("curator") ? pick("How sure", "trust", [["", "How sure: any"], ...Object.entries(TRUST).map(([k, t]) => [k, t.label])]) : null,
       (S.meta.my_playlists || []).length ? pick("Spotify lists", "spotify", [["", "Spotify lists: any"], ["yes", `On a Spotify list (${fmt(onLists)})`], ["no", `On no Spotify list (${fmt(inScope().length - onLists)})`]]) : null,
-      toggle),
+      sorter, toggle),
     chips, head, el("div", { class: "list-head" }, countLine, el("div", { class: "actions" }, adder, exporter.button)), exporter.panel, results));
   update();
 }
