@@ -11,7 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import _no_real_settings  # noqa: E402,E702,F401  first of all: keeps the tests away from your own settings, music and token
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
-from music_curator import loudness, webapp  # noqa: E402
+from pressling import loudness, webapp  # noqa: E402
 from test_apply import Base  # noqa: E402
 
 REPORT = """[Parsed_ebur128_0 @ 0000] t: 1 TARGET:-23 LUFS M: -9.0 S:-120.7 I: -9.0 LUFS LRA: 0.0 LU

@@ -9,7 +9,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import _no_real_settings  # noqa: E402,E702,F401  first of all: keeps the tests away from your own settings, music and token
 
-WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "music_curator", "web")
+WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "pressling", "web")
 # the three kinds of big window, as style.css names them (each must be there exactly once)
 OWN_ROW = re.compile(r"@media \(max-width: (\d+)px\), \(max-height: (\d+)px\) \{")  # the effects bar gets a row of its own
 FLOATING = re.compile(r"@media \(width > (\d+)px\) and \(height > (\d+)px\) and \(aspect-ratio > (\d+)/(\d+)\) \{")  # it sits at the top right, beside the record

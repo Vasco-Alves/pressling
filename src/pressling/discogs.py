@@ -26,11 +26,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import config, saving
+from . import __version__, config, saving
 from .keys import norm
 
 API = "https://api.discogs.com"
-UA = "MusicCurator/0.1"  # the CLI replaces this with [discogs] user_agent from the config
+UA = f"Pressling/{__version__}"  # the CLI replaces this with [discogs] user_agent from the settings, when one is set
 _last = [0.0]
 _tok = [None]
 

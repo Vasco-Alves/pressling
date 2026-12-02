@@ -18,7 +18,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import _no_real_settings  # noqa: E402,E702,F401  first of all: keeps the tests away from your own settings, music and token
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
-from music_curator import apply, better_copies, cli, config, curate, discogs, fpdrift, keys, library, parse, resolve, samerec, tagwriter, videos, webapp  # noqa: E402
+from pressling import apply, better_copies, cli, config, curate, discogs, fpdrift, keys, library, parse, resolve, samerec, tagwriter, videos, webapp  # noqa: E402
 from test_apply import Base  # noqa: E402
 from test_webapp import JPEG, write_mp3  # noqa: E402
 
@@ -1937,4 +1937,4 @@ class OneRunsOwnFolders(WithDiscogs):
         import tomllib
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pyproject.toml"), "rb") as f:
             scripts = tomllib.load(f)["project"]["scripts"]
-        self.assertEqual((scripts["pressling"], scripts["curator"]), ("music_curator.cli:pressling", "music_curator.cli:pressling"))
+        self.assertEqual((scripts["pressling"], scripts["curator"]), ("pressling.cli:pressling", "pressling.cli:pressling"))

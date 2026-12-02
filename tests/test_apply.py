@@ -16,7 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import _no_real_settings  # noqa: E402,E702,F401  first of all: keeps the tests away from your own settings, music and token
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
-from music_curator import apply, cli, config, folders, library, other_sources, parse, resolve, tagwriter, webapp  # noqa: E402
+from pressling import apply, cli, config, folders, library, other_sources, parse, resolve, tagwriter, webapp  # noqa: E402
 from test_webapp import FRAME, write_mp3  # noqa: E402
 
 AUDIO = FRAME * 50
@@ -255,7 +255,7 @@ class GenreAnswers(Base):
             original = f.read()
         self.answer("genre", "library/Techno/A - B.mp3", genre="Acid")
         real = library.read_song
-        with mock.patch("music_curator.library.read_song", side_effect=lambda p, name=None: dict(real(p, name), title="Wrong") if ".tmp_apply_" in p else real(p, name)):
+        with mock.patch("pressling.library.read_song", side_effect=lambda p, name=None: dict(real(p, name), title="Wrong") if ".tmp_apply_" in p else real(p, name)):
             code, out = self.run_apply()
         self.assertEqual(code, 1)
         self.assertIn("didn't check out", out)
@@ -771,7 +771,7 @@ class TheCommandsAround(Base):
 
     def doctor(self):
         out = io.StringIO()
-        with mock.patch("music_curator.discogs.token", return_value="x"), contextlib.redirect_stdout(out):
+        with mock.patch("pressling.discogs.token", return_value="x"), contextlib.redirect_stdout(out):
             code = cli.main(["--config", self.cfg, "doctor"])
         return code, out.getvalue()
 

@@ -14,10 +14,10 @@ import time
 import urllib.parse
 import urllib.request
 
-from . import saving
+from . import __version__, saving
 
 BASE = "https://vgmdb.info"
-UA = "LocalMusicCurator/0.1"
+UA = f"Pressling/{__version__}"
 CACHE_DIR = os.path.join(os.path.expanduser("~"), ".cache", "pressling", "vgmdb")  # the CLI sets this from the config
 _last = [0.0]
 

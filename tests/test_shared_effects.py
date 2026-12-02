@@ -11,7 +11,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import _no_real_settings  # noqa: E402,E702,F401  first of all: keeps the tests away from your own settings, music and token
 
-WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "music_curator", "web")
+WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "pressling", "web")
 
 # The page's own code, run in node: packs.js whole, app.js's block for the shared settings and its fxAdjust(), with stand-ins for what they use from the rest of the page
 # (the browser's storage is a Map kept between two starts, which can refuse a write the way a full one does; the effects are only their names and styles, read from effects.js itself;

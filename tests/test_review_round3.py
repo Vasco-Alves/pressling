@@ -21,7 +21,7 @@ SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import _no_real_settings  # noqa: E402,E702,F401  first of all: keeps the tests away from your own settings, music and token
 sys.path.insert(0, SRC)
 
-from music_curator import apply, curate, discogs, other_sources, spotify, tagwriter, webapp  # noqa: E402
+from pressling import apply, curate, discogs, other_sources, spotify, tagwriter, webapp  # noqa: E402
 from test_apply import Base  # noqa: E402
 from test_curate import KEY, LENGTH, WithDiscogs  # noqa: E402
 from test_webapp import write_mp3  # noqa: E402
@@ -317,7 +317,7 @@ class TheLinkForYourPhone(unittest.TestCase):
 
 class WhatFfmpegSays(unittest.TestCase):
     def test_a_title_in_another_alphabet_does_not_lose_the_answer(self):
-        code = "import sys; sys.path.insert(0, sys.argv[1]); from music_curator import samerec; print(repr(samerec.hf_db(sys.argv[2])))"
+        code = "import sys; sys.path.insert(0, sys.argv[1]); from pressling import samerec; print(repr(samerec.hf_db(sys.argv[2])))"
         with tempfile.TemporaryDirectory() as folder:
             path = write_mp3(os.path.join(folder, "a.mp3"), title="Абв")
             # in its own Python with UTF-8 mode off, as the app runs on Windows: there, text from another program is read as Windows text unless the code says otherwise

@@ -14,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import _no_real_settings  # noqa: E402,E702,F401  first of all: keeps the tests away from your own settings, music and token
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
-from music_curator import bring, cli, curate, library, spotify, swap, webapp  # noqa: E402
+from pressling import bring, cli, curate, library, spotify, swap, webapp  # noqa: E402
 from test_apply import Base  # noqa: E402
 from test_curate import KEY, LENGTH, WithDiscogs  # noqa: E402
 from test_webapp import JPEG, write_mp3  # noqa: E402
@@ -240,7 +240,7 @@ class Bringing(WithPlaylists):
 
     def test_a_song_of_that_name_and_length_in_your_downloads_already_is_taken_to_be_it(self):
         write_mp3(os.path.join(self.inbox, "Kai Tracid - Life Is Too Short.mp3"), title="", artist="")
-        with mock.patch("music_curator.samerec.duration", return_value=460.5):
+        with mock.patch("pressling.samerec.duration", return_value=460.5):
             self.assertEqual(self.bring()["brought"], ["Kai Tracid - Life Is Too Short"])
         self.assertEqual(self.fetched, [], "nothing was fetched over it")
 
@@ -248,7 +248,7 @@ class Bringing(WithPlaylists):
         mine = write_mp3(os.path.join(self.inbox, "Kai Tracid - Life Is Too Short.mp3"), title="", artist="")
         with open(mine, "rb") as f:
             before = f.read()
-        with mock.patch("music_curator.samerec.duration", return_value=210.0):
+        with mock.patch("pressling.samerec.duration", return_value=210.0):
             self.assertEqual(self.bring()["failed"], ["Kai Tracid - Life Is Too Short"])
         self.assertIn("Another song called that is in your downloads already, 3:30 long", self.record()["abcdefghij0"]["why"])
         with open(mine, "rb") as f:
@@ -601,7 +601,7 @@ class CuratingWhatWasBrought(WithDiscogs):
 
     def test_a_song_already_in_your_library_never_goes_in_twice(self):
         self.brought("RomancePlanet - DREAM", ["RomancePlanet"], dict(title="DREAM", artists=["RomancePlanet"], album="EVOLUTION", released="2025-08-08"))
-        with mock.patch("music_curator.samerec.same_recording", return_value=(False, dict(how="no match"))):
+        with mock.patch("pressling.samerec.same_recording", return_value=(False, dict(how="no match"))):
             _, done = self.run_it()
         self.assertEqual(done["added"], 0)
         self.assertIn("already in your library", self.waiting()[KEY.format("RomancePlanet - DREAM")]["why"].lower(), "they sound different: it waits as ever")
@@ -609,7 +609,7 @@ class CuratingWhatWasBrought(WithDiscogs):
 
     def test_the_very_recording_of_one_of_yours_is_noted_as_yours(self):
         self.brought("RomancePlanet - DREAM", ["RomancePlanet"], dict(title="DREAM", artists=["RomancePlanet"], album="EVOLUTION", released="2025-08-08"))
-        with mock.patch("music_curator.samerec.same_recording", return_value=(True, dict(how="fingerprints match"))):
+        with mock.patch("pressling.samerec.same_recording", return_value=(True, dict(how="fingerprints match"))):
             _, done = self.run_it()
         self.assertEqual(done["added"], 0)
         self.assertIn("The same recording as your RomancePlanet - DREAM", self.waiting()[KEY.format("RomancePlanet - DREAM")]["why"])
@@ -623,7 +623,7 @@ class CuratingWhatWasBrought(WithDiscogs):
         self.song("Euro House", name="Tokyo Ghetto Pussy - To Another Galaxy (Galaxy Mix)", notes="")
         self.fake.add("Tokyo Ghetto Pussy", "Disco 2001", [("1", "To Another Galaxy", LENGTH), ("2", "Other", "4:00")], styles=("Euro House",), year=1995, descriptions=("Album",))
         self.brought("Tokyo Ghetto Pussy - To Another Galaxy", ["Tokyo Ghetto Pussy"], dict(title="To Another Galaxy", artists=["Tokyo Ghetto Pussy"], album="Disco 2001", released="2011-04-25"))
-        with mock.patch("music_curator.samerec.same_recording", return_value=(False, dict(how="no match"))):
+        with mock.patch("pressling.samerec.same_recording", return_value=(False, dict(how="no match"))):
             _, done = self.run_it()
         self.assertEqual(done["added"], 1)
         row = self.log_rows()[-1]
@@ -634,7 +634,7 @@ class CuratingWhatWasBrought(WithDiscogs):
         self.song("Euro House", name="Tokyo Ghetto Pussy - To Another Galaxy (Galaxy Mix)", notes="")
         self.fake.add("Tokyo Ghetto Pussy", "Disco 2001", [("1", "To Another Galaxy", LENGTH)], styles=("Euro House",), year=1995, descriptions=("Album",))
         self.brought("Tokyo Ghetto Pussy - To Another Galaxy", ["Tokyo Ghetto Pussy"], dict(title="To Another Galaxy", artists=["Tokyo Ghetto Pussy"], album="Disco 2001", released="2011-04-25"))
-        with mock.patch("music_curator.samerec.same_recording", side_effect=OSError("no ffmpeg")):
+        with mock.patch("pressling.samerec.same_recording", side_effect=OSError("no ffmpeg")):
             _, done = self.run_it()
         self.assertEqual(done["added"], 0)
         self.assertIn("probably already in your library", self.waiting()[KEY.format("Tokyo Ghetto Pussy - To Another Galaxy")]["why"])

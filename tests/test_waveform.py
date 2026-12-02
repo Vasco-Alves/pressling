@@ -14,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import _no_real_settings  # noqa: E402,E702,F401  first of all: keeps the tests away from your own settings, music and token
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
-from music_curator import waveform, webapp  # noqa: E402
+from pressling import waveform, webapp  # noqa: E402
 from test_apply import Base  # noqa: E402
 
 
@@ -371,7 +371,7 @@ class FromThePage(Served):
         self.assertEqual(self.get(), (200, dict(wave=WAVE)))
 
     def test_it_doesnt_get_in_the_way_of_the_loudness(self):
-        from music_curator import loudness
+        from pressling import loudness
         with mock.patch.object(loudness, "measure", return_value=-9.5):
             status, answer = self.ask(f"/api/loudness/{self.song_now()['id']}")
         self.assertEqual((status, answer), (200, dict(lufs=-9.5)))

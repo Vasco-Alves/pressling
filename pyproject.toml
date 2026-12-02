@@ -30,11 +30,11 @@ Issues = "https://github.com/Vasco-Alves/pressling/issues"
 compare = ["yt-dlp"]       # only to compare your files with videos online; nothing it fetches is kept
 
 [project.scripts]
-pressling = "music_curator.cli:pressling"   # on its own it opens the app
-curator = "music_curator.cli:pressling"   # Pressling's old name: the same command
+pressling = "pressling.cli:pressling"   # on its own it opens the app
+curator = "pressling.cli:pressling"   # Pressling's old name: the same command
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-music_curator = ["web/*"]
+pressling = ["web/*"]

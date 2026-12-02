@@ -65,7 +65,7 @@ jobs:
           python - <<'EOF'
           import glob, zipfile
           names = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
-          missing = [f for f in ("index.html", "app.js", "effects.js", "packs.js", "style.css", "glass.css", "hifi.css", "favicon.svg") if f"music_curator/web/{f}" not in names]
+          missing = [f for f in ("index.html", "app.js", "effects.js", "packs.js", "style.css", "glass.css", "hifi.css", "favicon.svg") if f"pressling/web/{f}" not in names]
           assert not missing, f"left out of the package: {missing}"
           print(len(names), "files in the package")
           EOF

@@ -85,7 +85,7 @@ in a few plain words, skip whatever is already there, and get their OK before in
 By hand: the same virtual environment as step 2 (a plain `pip install` is refused on recent Linux and with Homebrew's Python),
 then `pressling` (the app) asks for the folders and saves them in the person's usual settings. `pressling init` writes an example
 `pressling.toml` in the current folder instead, and that file takes over from the usual settings whenever Pressling starts from that
-folder, so only use it for a separate setup. Without installing: `python -m music_curator ...` with `src` on `PYTHONPATH`. To keep yt-dlp in a
+folder, so only use it for a separate setup. Without installing: `python -m pressling ...` with `src` on `PYTHONPATH`. To keep yt-dlp in a
 separate Python, set `[ytdlp] python`.
 
 ## What the person might ask

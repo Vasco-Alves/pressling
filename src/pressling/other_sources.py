@@ -18,10 +18,10 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 from . import resolve as rv
-from . import saving
+from . import __version__, saving
 
 from .config import ytdlp_python
-UA = "LocalMusicCurator/0.1 (personal music library tool)"
+UA = f"Pressling/{__version__} (personal music library tool)"
 _last = [0.0]
 
 

@@ -14,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import _no_real_settings  # noqa: E402,E702,F401  first of all: keeps the tests away from your own settings, music and token
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
-from music_curator import config, discogs  # noqa: E402
+from pressling import config, discogs  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GUARD = "sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import _no_real_settings"
@@ -37,7 +37,7 @@ class NoRealSettings(unittest.TestCase):
             with open(file, encoding="utf-8") as f:
                 lines = f.read().splitlines()
             guard = [i for i, line in enumerate(lines) if line.startswith(GUARD)]
-            app = [i for i, line in enumerate(lines) if re.match(r"\s*(from|import)\s+music_curator\b", line)]
+            app = [i for i, line in enumerate(lines) if re.match(r"\s*(from|import)\s+pressling\b", line)]
             self.assertTrue(guard and (not app or guard[0] < app[0]), f"{os.path.basename(file)} has to import _no_real_settings before anything of the app (see that file)")
 
     def test_the_defaults_are_an_empty_folder_made_for_this_run(self):

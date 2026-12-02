@@ -20,7 +20,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import _no_real_settings  # noqa: E402,E702,F401  first of all: keeps the tests away from your own settings, music and token
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
-from music_curator import library, tagwriter, webapp  # noqa: E402
+from pressling import library, tagwriter, webapp  # noqa: E402
 
 FRAME = b"\xff\xfb\x90\x00" + b"\x00" * 413  # MPEG-1 Layer III, 128 kbps, 44.1 kHz: 417 bytes, 1152 samples
 JPEG = b"\xff\xd8\xff\xe0not-really-a-jpeg"
@@ -911,14 +911,14 @@ class SecondStart(unittest.TestCase):
 
 class Command(unittest.TestCase):
     def test_it_says_which_version_it_is(self):
-        from music_curator import __version__, cli
+        from pressling import __version__, cli
         said = io.StringIO()
         with contextlib.redirect_stdout(said), self.assertRaises(SystemExit) as done:
             cli.pressling(["--version"])
         self.assertEqual((done.exception.code, said.getvalue().strip()), (0, f"Pressling {__version__}"))
 
     def test_the_help_says_pressling(self):
-        from music_curator import cli
+        from pressling import cli
         said = io.StringIO()
         with contextlib.redirect_stdout(said), self.assertRaises(SystemExit):
             cli.pressling(["--help"])
@@ -926,12 +926,12 @@ class Command(unittest.TestCase):
 
     def test_the_two_places_that_hold_the_version_agree(self):
         import tomllib
-        from music_curator import __version__
+        from pressling import __version__
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pyproject.toml"), "rb") as f:
             self.assertEqual(tomllib.load(f)["project"]["version"], __version__)  # a release needs both
 
 
-from music_curator import cli, config  # noqa: E402  (for the class below)
+from pressling import cli, config  # noqa: E402  (for the class below)
 
 
 class InitAndSettings(unittest.TestCase):

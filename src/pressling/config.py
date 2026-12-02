@@ -26,7 +26,7 @@ DEFAULTS = {
         "review_list": "",   # optional: Markdown with the reasons, one "- **Artist - Title**: reason" per song
     },
     "discogs": {
-        "user_agent": "MusicCurator/0.1",
+        "user_agent": "",    # what Pressling tells Discogs it is; empty = "Pressling/<version>"
     },
     "ytdlp": {
         "python": "",        # interpreter that has yt-dlp installed; empty = this interpreter
@@ -319,7 +319,7 @@ work    = "_curation/work"           # downloads used for fingerprint checks (sa
 # review_list = "_curation/Review list.md"   # their reasons: one "- **Artist - Title**: reason" per song
 
 [discogs]
-user_agent = "MusicCurator/0.1"      # Discogs asks for a unique, descriptive User-Agent
+# user_agent = ""                   # what Pressling tells Discogs it is; empty = "Pressling/<version>"
 
 [ytdlp]
 python = ""                          # Python with yt-dlp installed (only to compare your files with videos online)
