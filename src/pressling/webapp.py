@@ -518,13 +518,18 @@ class Collection:
             status = r.get("status") or ""
             d = norm(r["dest"]) if r.get("dest") and not status.startswith(("skipped", "error")) else ""  # a row that didn't write the file says nothing about the file there
             if d:
-                latest[d] = r
+                there = latest.get(d)
+                if not (status.startswith(REMOVED) and there and (there.get("status") or "") == "ok" and file_name(there["dest"]) != file_name(r["dest"])):  # (on Windows a name that only
+                    latest[d] = r                                                                                                                       # differs in capitals is the very same file: the old spelling's removal isn't the new copy's)
                 if not d.startswith(root):
                     moved.setdefault(os.path.basename(d), []).append(r)
             src = norm(r["src"]) if r.get("src") else ""
             if status == "ok" and is_date(r.get("date", "")):  # when the song first arrived, whatever changed later: a better copy comes from somewhere else, so its name counts too
                 for known_as in filter(None, (src, log_name(r))):
                     first.setdefault(known_as, r["date"])
+            elif status.startswith(REMOVED) and not status.startswith(RENAMED):  # it left the library (back to Review, set aside, not right): if it comes back, it's new again
+                for known_as in filter(None, (src, log_name(r))):
+                    first.pop(known_as, None)
         self.log_sig, self.log_rows, self.log_latest, self.log_moved, self.log_first = sig, rows, latest, moved, first
         renamed, written_as = {}, {}
         for r in rows:  # what each written song was called before: its download's name, or the name it had before a rename (the latest row about a name wins)
@@ -1479,6 +1484,14 @@ def name_key(artist, title):
     """One song's name, with the line between artist and title kept: "Ab - C" and "A - Bc" are different songs."""
     artist, title = text_key(artist), text_key(title)
     return f"{artist}|{title}" if artist or title else ""
+
+
+REMOVED, RENAMED = "removed:", "removed: renamed to"  # a log row whose song left the library; one written again under another name, which stays
+
+
+def file_name(path):
+    """A path's file name, whichever way its slashes go (the log has both)."""
+    return str(path or "").replace("\\", "/").rsplit("/", 1)[-1]
 
 
 def log_name(row):
