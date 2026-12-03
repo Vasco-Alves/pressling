@@ -492,6 +492,19 @@ class WhatsKeptForCurate(unittest.TestCase):
                       cover_url="https://i.discogs.com/999.jpg", year=1999, title="999 (Imperiale Remix)")
         self.assertEqual(bring.official_tags(entry, details, record, kind="compilation")["album"], "E.P.N. 6", "the record's Imperiale Remix is a minute longer: this cut is the compilation's")
 
+    def test_an_ep_named_after_its_first_track_is_its_album(self):
+        entry = dict(url="https://www.youtube.com/watch?v=AAAAAAAAAAA", artists=["Lilly Palmer"], title="We Control")
+        found = dict(status="review", release=23041325, album="We Control", album_why="Discogs says EP", year=2022, title="We Control", options=[dict(title="We Control", gap=-187)])
+        tags = bring.official_tags(entry, dict(title="We Control", album="We Control", year="2022"), found)
+        self.assertEqual((tags["album"], tags["discogs"]), ("We Control", entry["url"]), "Discogs says it's an EP; its 6:34 isn't this cut, so the link stays the upload")
+        self.assertEqual(bring.official_tags(entry, dict(title="We Control", album="We Control"), dict(found, album="", album_why="Discogs says single"))["album"], "")
+        self.assertEqual(bring.official_tags(entry, dict(title="We Control", album="We Control"), dict(found, album="Hits 22", album_why="Discogs says Compilation"))["album"], "")
+        escape = dict(found, album="Escape EP", title="Escape", options=[dict(title="Escape", gap=-212)])
+        self.assertEqual(bring.official_tags(dict(entry, title="Escape"), dict(title="Escape", album="Escape"), escape)["album"], "Escape EP", "as Discogs writes it")
+        other = dict(found, album="Fall From The Sky", album_why="Discogs says Album", year=2009, title="Fall From The Sky", options=[dict(title="Fall From The Sky", gap=-55)])
+        self.assertEqual(bring.official_tags(dict(entry, title="FALL FROM THE SKY"), dict(title="FALL FROM THE SKY", album="FALL FROM THE SKY", released="2023-12-08"),
+                                             other)["album"], "", "a record of that name from 2009 isn't the single of 2023")
+
     def test_one_brought_by_0_1_18_has_its_upload_read_again(self):
         yt = FakeYouTube(uploads={"AAAAAAAAAAA": (461, official("Life Is Too Short", "Kai Tracid"))})
         details = bring.official_details(dict(url="https://www.youtube.com/watch?v=AAAAAAAAAAA"), yt)
@@ -590,6 +603,29 @@ class CuratingWhatWasBrought(WithDiscogs):
         self.assertEqual((row["artist"], row["title"], row["album"], row["year"], row["genre"]), ("RomancePlanet & Euphorizer", "Bleed", "", "2023", "Jumpstyle"))
         self.assertIn("Discogs has it only on a compilation, Greatest Hits", row["notes"])
         self.assertIn("genre toss-up: Jumpstyle / Hyperpop", row["notes"])
+
+    def test_a_compilations_styles_come_after_the_playlists_genres(self):
+        self.playlist(entry("DREAM", ["RomancePlanet"], round(library.read_song(self.dream)["secs"])))
+        self.fake.add("Gusted", "Techno Rave 2023", [("1", "Jet Plane", LENGTH), ("2", "Other", "2:08")], styles=("Dance-pop",), year=2023, descriptions=("Compilation",))
+        self.brought("Gusted - Jet Plane", ["Gusted"], dict(title="Jet Plane", artists=["Gusted"], album="Jet Plane", released="2022-12-08"))
+        _, done = self.run_it()
+        self.assertEqual(done["added"], 1)
+        row = self.log_rows()[-1]
+        self.assertEqual((row["genre"], row["album"], row["year"]), ("Jumpstyle", "", "2022"), "Dance-pop is the compilation's style, not the song's")
+        self.assertIn("genre toss-up: Jumpstyle / Dance-pop", row["notes"])
+        self.assertIn("the genre is a guess from the playlist it came from (Euphoric Rave)", row["notes"])
+
+    def test_a_cut_from_a_djs_mix_waits(self):
+        self.fake.add("Underground Resistance", "The Seawolf", [("A", "The Seawolf", "5:50")], styles=("Techno",), year=1992)
+        self.brought("Underground Resistance - The Seawolf", ["Underground Resistance"],
+                     dict(title="The Seawolf", artists=["Underground Resistance"], album="Nocturbulous Behavior - The Mix", released="2009-04-01"))
+        self.brought("Frost - Acid Phase", ["Frost"], dict(title="Acid Phase", artists=["Frost"], album="Trance Generator (Continuous DJ Mix by Pleasurehead)", released="2010-05-25"))
+        _, done = self.run_it()
+        self.assertEqual(done["added"], 0)
+        waiting = self.waiting()
+        self.assertIn("from a DJ mix, Nocturbulous Behavior - The Mix, so it's likely cut where the mix moves on", waiting[KEY.format("Underground Resistance - The Seawolf")]["why"])
+        self.assertIn("its record has it at 5:50", waiting[KEY.format("Underground Resistance - The Seawolf")]["why"])
+        self.assertIn("from a DJ mix, Trance Generator (Continuous DJ Mix by Pleasurehead)", waiting[KEY.format("Frost - Acid Phase")]["why"], "with no record of it as well")
 
     def test_when_its_upload_is_from_that_compilation_the_record_says_it_all(self):
         self.fake.add("RomancePlanet", "Greatest Hits", [("1", "Bleed", LENGTH), ("2", "Dance", "2:08")], styles=("Jumpstyle",), year=2025, descriptions=("Compilation",))

@@ -216,11 +216,12 @@ The songs in the person's Spotify playlists that they don't have as files can be
 - A song in the library that was brought from Spotify is linked to its Spotify track through `brought.json` and the log, whatever it's called. Its playlists play it, Check Spotify and Send to Spotify count Spotify's own copy as the song being there, and Add to playlist says "Spotify's own copy is in it" (into the others it adds that copy itself, through Spotify). Don't put such a song on the to-do for a playlist that already streams it: that would put it in twice.
 - Each song is fetched once: `brought.json`, next to the log, remembers it by its Spotify track (by its name and length in a playlist kept by an older Pressling), whatever became of it, along with what its official upload says about its release.
 - Curate looks a brought song up on Discogs like any download. Spotify's names say things no record does, and Curate reads past them: "Remastered" (the record's recording, remastered: the notes say so; "Original Remastered" is the original, and in "Club Mix - Remastered 2009" the year is the remaster's), a remix's year when the record is from that year ("Goldener Raver (1995 Remix) (Rave Mix)" is the Rave Mix of the 1995 single), and a cut only a record's other pressing lists (Push's Universal Nation at 3:46 is the Radio Edit of the CD maxi-single, not on the 12-inch).
-- When Discogs doesn't have it, lists another cut, or has it only on a compilation, Curate adds it from its official upload instead: Spotify's credit spelled as the release spells it (a name in a store's capitals as the library writes it: "NOSTRUM" is Nostrum, while "REXANTHONY", written so in the library, stays), the release's title, album (without a store's " - EP") and release year, the upload as its link, and the release's art. The credit leaves out the label Spotify adds to tell two artists of one name apart ("Tim Taylor (Missile Records)") and the remixers the title names: a remixer stays in the mix's name. When Discogs has the song's own record with that version, the link and the cover are the record's. There's no album when the release is a single: named after the song, after its songs ("Song / Other Song"), or a single Discogs knows by that title (a B-side's single is named after the A-side). A compilation's title and art go when Discogs has the song's own record with that version at about its length: that record's album and cover are the song's (Franchino's 999 single has the Imperiale Remix at 6:42; the 5:44 cut Spotify calls that is the E.P.N. 6 compilation's own). The log's notes say so ("the official upload of a song brought from Spotify"). In **After Curate**, check these as well:
+- When Discogs doesn't have it, lists another cut, or has it only on a compilation, Curate adds it from its official upload instead: Spotify's credit spelled as the release spells it (a name in a store's capitals as the library writes it: "NOSTRUM" is Nostrum, while "REXANTHONY", written so in the library, stays), the release's title, album (without a store's " - EP") and release year, the upload as its link, and the release's art. The credit leaves out the label Spotify adds to tell two artists of one name apart ("Tim Taylor (Missile Records)") and the remixers the title names: a remixer stays in the mix's name. When Discogs has the song's own record with that version, the link and the cover are the record's. There's no album when the release is a single: named after the song, after its songs ("Song / Other Song"), or a single Discogs knows by that title (a B-side's single is named after the A-side). A release named after the song keeps its title as the album when it's the record Discogs found, from the same year, and Discogs says that's an EP (Lilly Palmer's We Control is an EP of four, named after the first; a Fall From The Sky of 2009 isn't RomancePlanet's single of 2023). A compilation's title and art go when Discogs has the song's own record with that version at about its length: that record's album and cover are the song's (Franchino's 999 single has the Imperiale Remix at 6:42; the 5:44 cut Spotify calls that is the E.P.N. 6 compilation's own). The log's notes say so ("the official upload of a song brought from Spotify"). In **After Curate**, check these as well:
   - The year: Curate takes the earliest of the release date, a year in the title (not a remaster's), the Discogs record it found when that lists the very mix, and the copyright line (not for a rework). A remix no record lists keeps its upload's date, which can be a reissue's: look for the original on Discogs under the upload's album name (Gigi D'Agostino's Tanzen Vision remix came out on Tecno Fes in 2000, though its upload is a 2016 reissue).
   - A brought song the lookup takes for one already in the library is compared by its sound: the very same recording waits on To check as "The same recording as your …" (nothing to add; the person can mark it Not worth keeping), and its Spotify track then counts the library copy. One only named like a song of yours ("To Another Galaxy" beside your "To Another Galaxy (Galaxy Mix)") that sounds different goes in as the record has it, noted "not the same recording as your …".
   - A name Discogs spells otherwise (a remastered mix, say) can be written again in the record's words, as long as the fingerprint matches its video.
-  - The genre is a guess when the notes say "the genre is a guess from the playlist it came from": the person picks it on the page.
+  - The genre is a guess when the notes say "the genre is a guess from the playlist it came from": the person picks it on the page. A compilation's styles are its own, not the song's, so they come after the artist's genre in the library and the playlist's (Gusted's Jet Plane is Dance-pop only on Techno Rave 2023).
+  - A song whose official upload is from a DJ's mix (by its name, "Continuous DJ Mix", "- The Mix", "Mixed by", or because Discogs calls a release of that title Mixed) waits on To check, unless its record has the song at that length: it's cut where the mix moves on (Underground Resistance's The Seawolf is 2:14 on Nocturbulous Behavior - The Mix, 5:50 on its record). The full version is usually what's wanted; ask.
 
 ## The browser app
 
@@ -281,7 +282,10 @@ JSON-aware tool: if it stops being valid JSON, the page refuses to save answers 
 - **Clips.** `same` gets the speed from the matched pieces or the length ratio. A 90-second clip gives neither, so a
   fast clip isn't recognised (M.C.D.'s L'Ennemi, 5% fast): sweep the speeds by hand for those.
 - **DJ-mix segments.** A file that exactly matches a track length on a *mixed* compilation is a mix cut
-  (often pitched up). The full version is usually wanted; ask.
+  (often pitched up). The full version is usually wanted; ask. A brought song whose official upload is from a DJ mix
+  waits on To check for the same reason (see **Bring to local**). Not every mixed compilation says so in its name
+  (Brain Compilation, Vol. 4 doesn't, and Discogs doesn't call it Mixed): an upload from a compilation much shorter
+  than every version on the record is worth a listen.
 - **Spelling and naming.** Discogs varies: Doctor/Doktor, Millenium/Millennium, "Meteor 7 Mix" vs "Meteor Seven
   Remix", "Kai Tracid Mix" vs "Kai Tracid Cut". Several acts can share a name (Discogs adds "(2)"; strip it).
   Search variants with `scan`.
@@ -293,7 +297,8 @@ JSON-aware tool: if it stops being valid JSON, the page refuses to save answers 
 - **Cuts only one pressing lists.** A radio edit is often only on the CD single. When the pressing read first has no
   version at the file's length, `resolve` reads up to 8 more of the record's pressings (CDs first) for one within 3 s,
   and takes it when they agree on one (names that only say the same cut two ways, "Radio Edit" and "Original Radio
-  Mix", count as one: the name most pressings give wins). A record whose first pressing writes the title its own way
+  Mix", count as one, and so do the song's bare name and "Original Mix": Eli Brown's Escape is "Escape" at 3:10 on the
+  EP's FLAC and "Escape (Original Mix)" at 3:11 on its WAV; the name most pressings give wins). A record whose first pressing writes the title its own way
   ("Song - Pump It" on a tape) gets two more pressings read before it's given up, and a mix found on a later record is
   looked for on an earlier one's other pressings first (Tokyo Ghetto Pussy's radio edit is on the 1994 CD single).
   Only pressings from the record's first year or the next count: a reissue names and cuts songs its own way (Polaris
@@ -301,7 +306,10 @@ JSON-aware tool: if it stops being valid JSON, the page refuses to save answers 
 - **Mixes by name.** A mix the file names exactly comes before one only like it ("Original Vocal Radio Edit" is loosely
   an "Original Vocal Radio Remix" too: `resolve.names_the_mix`), and is looked for on other pressings before a loose
   match is taken. A pressing named after the mix is read first, and gives the mix its year: Thomas Schumacher's remix of
-  The House Of House is a 2019 single, though the song is from 1994. A year in a brought song's name ("(1994 Remix By
+  The House Of House is a 2019 single, though the song is from 1994. The search brings back 50 pressings at most, so of
+  the records the song was found on, the master's own list of its pressings is read too (three pages of a hundred):
+  Charlotte de Witte & Enrico Sangiuliano's remix of The Age Of Love is a 2021 single filed under the record of 1990,
+  one of its 148 pressings. A remix single has its own link, and its own styles for the genre. A year in a brought song's name ("(1994 Remix By
   Thomas Schumacher)", released 2023) counts only when no record has that very version.
 - **B-sides of singles featuring someone.** Discogs often credits only the record: "Jam & Spoon Feat. Plavka". The
   featured singer belongs to the song the record is named after; another song on it with no credit of its own is
@@ -342,7 +350,10 @@ JSON-aware tool: if it stops being valid JSON, the page refuses to save answers 
 - **Mislabels.** Trance tracks are often uploaded under famous DJs' names. Fingerprint against official uploads
   before trusting an artist you can't find.
 - **Special pressings.** Promos, test pressings and mispresses can have different tracklists and images;
-  take album and cover from the regular release. "If any pressing says EP" is a fair album rule.
+  take album and cover from the regular release. What most pressings call a record, it is: `resolve` reads what the
+  record's other pressings of that very title from its first years say they are. Eli Brown's Believe has three tracks,
+  and only its FLAC says EP: an EP. Party Animals' Have You Ever Been Mellow? is a single on six pressings and an EP on
+  one: a single. A 12" that says nothing still goes by its tracks, whatever its CD calls itself.
 - **Styles are per release.** An album listing Hip Hop and Trance doesn't make every track Hip Hop.
 - **Bare titles.** A file with no artist ("Show Me.mp3", a trance track) matched a 1981 soul single by title alone.
   `resolve` now sends artist-less files to review; never write one from a title-only match.

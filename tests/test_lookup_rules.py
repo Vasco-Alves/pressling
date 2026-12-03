@@ -18,7 +18,10 @@ UPLOAD = "https://www.youtube.com/watch?v=AAAAAAAAAAA"
 
 class Fake(FakeDiscogs):
     """The stand-in, with search results that say what Discogs says of each pressing ("Vinyl, 12", EP"), and that find a record of several artists by the artist
-    of one of its tracks, as Discogs does."""
+    of one of its tracks, as Discogs does. A master's list of its pressings comes in pages of `page_size`, with their titles; the search doesn't find the
+    pressings in `unsearchable` (Discogs' search brings back fifty of a record's pressings at most)."""
+
+    page_size, unsearchable = 100, ()
 
     def _result(self, rid, r):
         return dict(super()._result(rid, r), format=[r["formats"][0]["name"], *r["formats"][0]["descriptions"]])
@@ -28,7 +31,16 @@ class Fake(FakeDiscogs):
         if kw.get("artist") and kw.get("track"):
             found += [self._result(rid, r) for rid, r in self.releases.items() if r["artists"][0]["name"] == "Various"
                       and any(norm(a["name"]) == norm(kw["artist"]) and resolve.d.base_title(t["title"]) == norm(kw["track"]) for t in r["tracklist"] for a in t["artists"])]
-        return found
+        return [r for r in found if r["id"] not in self.unsearchable]
+
+    def get(self, path, **params):
+        if path.endswith("/versions"):
+            master, page = int(path.split("/")[-2]), params.get("page") or 1
+            versions = [dict(id=rid, title=r["title"], format=", ".join(r["formats"][0]["descriptions"]), released=str(r["year"]), major_formats=[r["formats"][0]["name"]])
+                        for rid, r in self.releases.items() if r["master_id"] == master]
+            size = min(params.get("per_page") or 50, self.page_size)
+            return dict(versions=versions[(page - 1) * size:page * size], pagination=dict(page=page, pages=max(1, -(-len(versions) // size))))
+        return super().get(path, **params)
 
 
 class Looking(WithDiscogs):
@@ -104,6 +116,54 @@ class OnlyRemixes(unittest.TestCase):
     def test_a_file_that_names_the_remix_is_fine(self):
         found = dict(self.found(dict(title="Song (B Remix)", gap=0, remix=True)), how="mix name matches")
         self.assertEqual(curate.judge({"artist": "A", "title": "Song (B Remix)", "mix": "B Remix"}, found), "")
+
+
+class PressingsAndMixes(unittest.TestCase):
+    """What the Techno playlist taught: one cut named two ways, an EP only one pressing calls so, and the releases that are a DJ's mix."""
+
+    def test_names_that_only_say_how_a_song_was_cut_or_that_its_the_original(self):
+        for title in ("Escape", "Escape (Original Mix)", "Escape (Radio Edit)", "Escape (Original Radio Mix)", "Escape (Edit)"):
+            self.assertTrue(resolve.just_a_cut(title), title)
+        for title in ("Escape (Dub Mix)", "Escape (B Remix)", "Escape (Extended Mix)"):
+            self.assertFalse(resolve.just_a_cut(title), title)
+
+    def test_what_most_pressings_call_a_record_it_is(self):
+        rel = dict(title="Believe", formats=[dict(name="File", desc=["MP3"])], tracklist=[dict(pos=str(n), type="track", title=f"T{n}") for n in range(1, 4)])
+        self.assertEqual(resolve.album_for(rel), ("", "3-track single"))
+        self.assertEqual(resolve.album_for(rel, [["File", "WAV"], ["File", "FLAC", "EP"]]), ("Believe", "another pressing says EP"), "only its FLAC says so")
+        single = dict(rel, formats=[dict(name="CD", desc=["Single"])])
+        self.assertEqual(resolve.album_for(single, [["File", "EP"]]), ("", "Discogs says single"), "one each way: the pressing read decides")
+        self.assertEqual(resolve.album_for(single, [["File", "EP"], ["Vinyl", "12\"", "EP"]]), ("Believe", "most of its pressings say EP"))
+        self.assertEqual(resolve.album_for(single, [["CD", "Maxi-Single"]] * 5 + [["EP"], ["Vinyl", "12\"", "45 RPM"]]), ("", "Discogs says single"),
+                         "a single on six pressings and an EP on one (Have You Ever Been Mellow?)")
+        many = dict(rel, tracklist=[dict(pos=str(n), type="track", title=f"T{n}") for n in range(1, 6)])
+        self.assertEqual(resolve.album_for(many, [["CD", "Maxi-Single"]]), ("Believe", "5 tracks, so EP"), "a 12\" saying nothing goes by its tracks, whatever its CD says")
+        self.assertEqual(resolve.album_for(dict(many, formats=[dict(name="Vinyl", desc=["EP", "Maxi-Single"])])), ("", "Discogs says single"),
+                         "a pressing that says both is a single, as it always was (The Moon & The Sun's Part 1 . 2 . 3)")
+
+    def test_what_the_other_pressings_of_a_record_say_they_are(self):
+        rel = dict(id=1, title="Believe", master_id=0, year=2022)
+        results = [dict(id=2, title="Eli Brown - Believe", year="2022", format=["File", "FLAC", "EP"]), dict(id=3, title="Eli Brown - Believe (B Remix)", year="2022", format=["File", "EP"]),
+                   dict(id=4, title="Eli Brown - Believe", year="2030", format=["File", "EP"]), dict(id=5, title="Eli Brown - Believe EP", year="2022", format=["Vinyl", "EP", "Promo"]),
+                   dict(id=6, title="Eli Brown - Believe EP", year="2023", format=["Vinyl", "12\"", "EP"])]
+        self.assertEqual(resolve.pressings_say(rel, results), [["File", "FLAC", "EP"], ["Vinyl", "12\"", "EP"]],
+                         "the same record give or take an \"EP\": not a remix single of it, a reissue years later or a promo")
+        self.assertEqual(resolve.pressings_say(dict(rel, title="Believe (B Remix)"), results), [["File", "EP"]], "a remix single's own pressings are its own")
+
+    def test_a_release_thats_a_djs_mix(self):
+        for name in ("Trance Generator (Continuous DJ Mix by Pleasurehead)", "Nocturbulous Behavior - The Mix", "Clubbers Guide (DJ Mix)", "Nonstop Mix 98",
+                     "The New Project Vol. I, Session 2.1 (Mixed by Pastis & Buenri)", "Trance Nation (Mixed)", "The Ultimate Megamix"):
+            self.assertTrue(bring.DJ_MIX.search(name), name)
+        for name in ("Frizzante (Hard Mix)", "Fly 2 Heaven (DJ Spyroof Remix)", "Mixed Emotions", "Overflow (Makina Classic Mix)", "Unmixed", "Remix The Mix EP"):
+            self.assertFalse(bring.DJ_MIX.search(name), name)
+        mixed = [dict(id=1, title="DJ RiB - Dark Trance Vs. Neo-Goth Volume 1", format=["CD", "Compilation", "Mixed"])]
+        with mock.patch.object(discogs, "search", return_value=mixed):
+            self.assertTrue(curate.dj_mix("Dark Trance Vs. Neo-Goth"), "Discogs says Mixed, and Spotify leaves out its Volume 1")
+            self.assertFalse(curate.dj_mix("Dark Trance"), "another release")
+        with mock.patch.object(discogs, "search", return_value=[dict(id=2, title="Brain - Brain Compilation Vol. 4", format=["CD", "Compilation"])]):
+            self.assertFalse(curate.dj_mix("Brain Compilation, Vol. 4"))
+        with mock.patch.object(discogs, "search", side_effect=OSError("offline")):
+            self.assertFalse(curate.dj_mix("Brain Compilation, Vol. 4"), "what Discogs can't say just now, it doesn't say")
 
 
 class Records(Looking):
@@ -242,6 +302,40 @@ class Records(Looking):
         _, done = self.run_it()
         row = self.row()
         self.assertEqual((done["added"], row["year"], row["discogs"]), (1, "2022", "https://www.discogs.com/master/9"), "it came out as a download first, not with the promo")
+
+    def test_one_cut_named_two_ways_on_two_pressings_is_that_cut(self):
+        self.file("A - Song")
+        self.fake.add("A", "Song EP", [("1", "Song", "6:43"), ("2", "Other", "6:06")], year=2021, master=9, medium="File", descriptions=("MP3", "EP"))
+        self.fake.add("A", "Song EP", [("1", "Song", LENGTH), ("2", "Other", "3:48")], year=2021, master=9, medium="File", descriptions=("FLAC", "EP"))
+        self.fake.add("A", "Song EP", [("1", "Song (Original Mix)", "0:06"), ("2", "Other (Original Mix)", "3:49")], year=2021, master=9, medium="File", descriptions=("WAV", "EP"))
+        _, done = self.run_it()
+        row = self.row()
+        self.assertEqual((done["added"], row["title"], row["album"]), (1, "Song", "Song EP"), "the short cut the download pressings list: its MP3 has only the long one")
+        self.assertIn("length matches Song on another pressing", row["notes"])
+
+    def test_an_ep_only_one_pressing_calls_so_is_an_ep(self):
+        self.file("A - Song")
+        for described in (("MP3",), ("FLAC", "EP"), ("WAV",)):
+            self.fake.add("A", "Song", [("1", "Song", LENGTH), ("2", "Other", "6:06"), ("3", "Third", "6:10")], year=2022, master=9, medium="File", descriptions=described)
+        self.fake.add("A", "Song (B Remix)", [("1", "Song (B Remix)", "6:00")], year=2022, master=9, medium="File", descriptions=("MP3", "Single"))
+        _, done = self.run_it()
+        row = self.row()
+        self.assertEqual((done["added"], row["album"]), (1, "Song"), "a pressing says EP and none says single (a remix single under the same master is another release)")
+
+    def test_a_remix_single_the_search_doesnt_find_is_among_its_records_pressings(self):
+        self.file("Age Of Love - The Age Of Love (B & C Remix)")
+        for n in range(4):
+            self.fake.add("Age Of Love", "The Age Of Love", [("1", "The Age Of Love (Radio Version)", "3:53"), ("2", "The Age Of Love (Flying Mix)", "5:55")],
+                          styles=("Trance", "Techno", "Hard House"), year=1990 + n, master=8, medium="CD", descriptions=("Maxi-Single",))
+        remix = self.fake.add("Age Of Love", "The Age Of Love (B & C Remix)", [("1", "The Age Of Love (B & C Remix)", LENGTH)], styles=("Techno",), year=2021, master=8,
+                              medium="File", descriptions=("MP3",))
+        self.fake.unsearchable, self.fake.page_size = {remix}, 2  # the fifth of the record's pressings, on the third page of its list
+        _, done = self.run_it()
+        row = self.row()
+        self.assertEqual((done["added"], row["title"], row["album"], row["year"], row["genre"], row["discogs"]),
+                         (1, "The Age Of Love (B & C Remix)", "", "2021", "Techno", f"https://www.discogs.com/release/{remix}"),
+                         "its own year, styles and link, not the record of 1990's")
+        self.assertNotIn("toss-up", row["notes"])
 
     def test_an_ep_of_several_artists_comes_before_their_compilations(self):
         self.file("A - Song")

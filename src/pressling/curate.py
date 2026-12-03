@@ -321,7 +321,9 @@ def release_kind(title, artist, compilations=False):
             if discogs.is_comp(first.get("format")):
                 return "compilation"
             rel = discogs.get(f"/releases/{first['id']}")
-            return "single" if rel and not resolve.album_for(discogs.cond_release(rel))[0] else ""
+            others = [r.get("format") or [] for r in same if r is not first and resolve.year_of(r) <= resolve.year_of(first) + resolve.FIRST_YEARS
+                      and not any(x in (r.get("format") or []) for x in resolve.SPECIAL)]  # what the record's other pressings call it (resolve.album_for)
+            return "single" if rel and not resolve.album_for(discogs.cond_release(rel), others)[0] else ""
         if compilations:
             others = [r for r in discogs.search(release_title=title) if resolve.d.base_title(named(r)) == want]
             if others and all(resolve.result_artist(r) == "Various" or discogs.is_comp(r.get("format")) for r in others):
@@ -329,6 +331,32 @@ def release_kind(title, artist, compilations=False):
     except Exception:  # noqa: BLE001  what Discogs can't say just now is only a release it doesn't know
         return ""
     return ""
+
+
+def dj_mix(title):
+    """Is a release a DJ's mix, by its name ("Trance Generator (Continuous DJ Mix by Pleasurehead)", "Nocturbulous Behavior - The Mix") or by Discogs' word for
+    a release of that title ("Mixed")? A song on one is cut where the mix moves on: Underground Resistance's The Seawolf is 2:14 on Nocturbulous Behavior, and
+    5:50 on its record."""
+    from . import bring
+    if bring.DJ_MIX.search(title or ""):
+        return True
+    want = resolve.d.base_title(title)
+    if not want:
+        return False
+    named = lambda r: resolve.d.base_title((r.get("title") or "").split(" - ", 1)[-1])  # noqa: E731  ("Artist - Title")
+    try:
+        same = [r for r in discogs.search(release_title=title) if re.fullmatch(re.escape(want) + r"(?:vol(?:ume)?\d+)?", named(r))]  # Spotify may leave out its "Volume 1"
+    except Exception:  # noqa: BLE001  what Discogs can't say just now, it doesn't say
+        return False
+    return any("Mixed" in (r.get("format") or []) for r in same)
+
+
+def mix_cut(album, secs, found):
+    """Why a brought song whose official upload is from a DJ's mix waits, in words for the person."""
+    lengths = [o["dur"] for o in found.get("options") or [] if isinstance(o, dict) and o.get("dur")]
+    record = f", and its record has it at {' and '.join(lengths)}" if lengths else ""
+    return (f"Its official upload is from a DJ mix, {album}, so it's likely cut where the mix moves on: it's {_span(round(secs))} long{record}. "
+            "The full version is usually what's wanted.")
 
 
 def fetch_cover(url, folder):
@@ -593,6 +621,10 @@ class Run:
         heard = item.get("secs") or 0
         if not details or not any(type(s) in (int, float) and abs(heard - s) <= bring.NEAR_S + 1 for s in (entry.get("secs"), details.get("secs"))):  # not the very file that was brought
             return None
+        album, title = bring.ALBUM_KIND.sub("", str(details.get("album") or "")), bring.as_title(details.get("title") or entry.get("title") or "")
+        if album and not bring.named_after(album, title) and not bring.own_record(found, title) and dj_mix(album):  # its record doesn't have it at this length
+            self.hold(key, mix_cut(album, heard, found), found)
+            return True
         tags = bring.official_tags(entry, details, found, spellings=self._spellings())
         if not why and resolve.d.base_title(tags["album"]) == resolve.d.base_title(found.get("album") or ""):  # the compilation is where its upload is from: the record says it all
             return None
@@ -642,17 +674,22 @@ class Run:
 
     def _genres_for(self, found, entry):
         """The genres a brought song could go under, best first, and where a guess came from: the record Discogs found for it; the genre your library gives its
-        artists; or else the commonest in the Spotify playlists it was brought from."""
+        artists; or else the commonest in the Spotify playlists it was brought from. A compilation's styles are its own, not the song's (Gusted's Jet Plane is
+        Dance-pop only as a track of Techno Rave 2023): they come after the others."""
         from . import bring
         record = list(found.get("genre_options") or []) or ([found["genre"]] if found.get("genre") else [])
+        compiled = "Compilation" in (found.get("album_why") or "")
         mine = [g for g in (self.history.get(resolve.norm(a)) for a in bring.credit_of(entry)) if g]
-        options = list(dict.fromkeys(record + mine))
-        if options:
+        options = list(dict.fromkeys(mine + record if compiled else record + mine))
+        if options and (mine or not compiled):
             return options[:4], ""
         names = [n for n in entry.get("playlists") or [] if isinstance(n, str)]
         lists = self._list_genres()
-        options = list(dict.fromkeys(g for n in names for g in lists.get(n, [])))[:3]
-        return options, (f"the genre is a guess from the playlist it came from ({', '.join(names)})" if options else "")
+        guess = list(dict.fromkeys(g for n in names for g in lists.get(n, [])))[:3]
+        options = list(dict.fromkeys(guess + record))[:4]
+        whence = (f"the genre is a guess from the playlist it came from ({', '.join(names)})" if guess
+                  else f"the genre is the style of a compilation it's on ({found.get('album')})" if options else "")
+        return options, whence
 
     def _list_genres(self):
         """The genres of your songs in each of your Spotify playlists, commonest first: {playlist: [genre, ...]}. Read once a run, and only when needed."""

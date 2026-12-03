@@ -413,6 +413,8 @@ def original_year(title, details, found=None):
 LABEL_NOTE = re.compile(r"\s*\([^()]*\b(?:records?|recordings|music|label|productions)\b[^()]*\)\s*$", re.I)  # how Spotify tells two artists of one name apart: "Tim Taylor (Missile Records)"
 MIXED_BY = re.compile(r"\b(?:re-?mix|mix|edit|re-?work|version|dub|bootleg|rmx|vip|re-?fix|remake)\b", re.I)
 ALBUM_KIND = re.compile(r"\s+-\s+(?:EP|Single)\s*$", re.I)  # "Senseless - EP": the store's word for the release, not its title
+DJ_MIX = re.compile(r"\bDJ[ -]?Mix(?:es|ed)?\b|\bMixed\s+by\b|\(\s*(?:DJ\s+)?Mixed\s*\)|\s[-–]\s+(?:DJ\s+)?Mixed\s*$|\s[-–:]\s+The\s+Mix\s*$"
+                    r"|\bContinuous(?:ly)?\s+(?:DJ\s+)?Mix(?:ed)?\b|\bNon-?Stop\s+(?:DJ\s+)?Mix\b|\bMegamix\b", re.I)  # a release that's a DJ's mix, by its name
 
 
 def _without_remixers(credit, title):
@@ -422,11 +424,30 @@ def _without_remixers(credit, title):
     return credit[:1] + [a for a in credit[1:] if not (resolve.tokens(a) and resolve.tokens(a) <= said)]
 
 
+def named_after(album, title):
+    """Is a release named after this song, or after its songs ("Song / Other Song")? Then it's a single, as a rule: no album."""
+    return _version(album)[0] == _version(title)[0] or _version(title)[0] in (_version(part)[0] for part in album.split(" / "))
+
+
+def _its_record(found, album, details=None):
+    """The album of the record Discogs found for a brought song, when that's the release its upload is from ("" if not). Its album is only there when Discogs
+    says it's an EP or an album (resolve.album_for): a release named after its first track can be one all the same (Lilly Palmer's We Control is an EP of four).
+    The record has to be from the year that release came out (`details`, the upload's): a Fall From The Sky of 2009 isn't RomancePlanet's single of 2023."""
+    if not (found and found.get("album") and found.get("status") in ("ready", "review") and "Compilation" not in (found.get("album_why") or "")):
+        return ""
+    came_out, year = str((details or {}).get("released") or (details or {}).get("year") or "")[:4], str(found.get("year") or "")
+    if came_out.isdigit() and year.isdigit() and abs(int(came_out) - int(year)) > resolve.FIRST_YEARS:
+        return ""
+    plain = lambda t: keys.plain(re.sub(r"\s+E\.?P\.?\s*$", "", t or "", flags=re.I))  # noqa: E731  ("Escape" is the Escape EP)
+    return found["album"] if plain(found["album"]) == plain(album) else ""
+
+
 def official_tags(entry, details, found=None, kind="", spellings=None):
     """The tags a brought song goes in with when its official upload is what there is to go by: credited as on Spotify, titled as its release has it, the release's
     album unless it's a single, and the year it first came out (original_year). The link is the upload, and the cover its art.
     `kind` is what Discogs says that release is (curate.release_kind). A single is named after a song (this one, or the A-side of a B-side's), or after its songs
-    ("Song / Other Song"), so it's no album. A compilation isn't the song's album either when Discogs has the song's own record with this very version on it
+    ("Song / Other Song"), so it's no album, unless it's the record Discogs found and Discogs says that's an EP (_its_record: We Control, of four tracks, is
+    named after the first). A compilation isn't the song's album either when Discogs has the song's own record with this very version on it
     (`found`): that record's album and cover are the song's. A mix no record of the song's own has may well be from the compilation. With the song's own record,
     the link and the cover are the record's (the upload stays as where it came from).
     The credit leaves out the label Spotify adds to tell two artists of one name apart, and the remixers the title names. A name in a store's capitals is
@@ -437,7 +458,9 @@ def official_tags(entry, details, found=None, kind="", spellings=None):
     link, cover = entry["url"], f"https://i.ytimg.com/vi/{entry['url'][-11:]}/maxresdefault.jpg"
     if own_record(found, title):
         link, cover = found.get("discogs") or link, found.get("cover_url") or cover
-    if not album or _version(album)[0] == _version(title)[0] or _version(title)[0] in (_version(part)[0] for part in album.split(" / ")) or kind == "single":
+    if album and named_after(album, title) and _its_record(found, album, details):
+        album = _its_record(found, album, details)
+    elif not album or named_after(album, title) or kind == "single":
         album = ""
     elif kind == "compilation" and own_record(found, title):
         album = found.get("album") or ""
