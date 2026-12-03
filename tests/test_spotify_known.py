@@ -168,6 +168,57 @@ class ThePanel(unittest.TestCase):
         self.assertRegex(css, r"\.modal\.two-lists \.modal-list\.own \{ flex: none; max-height: [^}]+\}")
         self.assertRegex(css, r"\.modal\.two-lists \.modal-list\.on-spotify \{ flex: 1 1 auto; min-height: \d+px; \}")
 
+    def test_the_box_at_the_top_finds_your_playlists(self):
+        """Someone typed a playlist's name in the box at the top and nothing happened: it only named a new playlist. Now it finds yours as you
+        type, and Make it still starts a new one. Enter starts one only when none of yours has that in its name, so typing to find one never
+        makes a stray playlist, and Enter doesn't also press the row it lands on."""
+        lists = block(self.app, "\nfunction addToList(")
+        self.assertIn('placeholder: "Find a playlist, or name a new one"', lists)
+        self.assertIn("mine.filter((p) => nameFits(p.name, name.value))", lists)
+        self.assertIn('name.addEventListener("input", paint);', lists)
+        self.assertIn("if (!paint().length) return make();", lists)
+        self.assertIn("e.preventDefault();", lists)
+        self.assertNotIn('if (e.key === "Enter") make();', lists)
+        self.assertIn("names.filter((n) => nameFits(n, find.value))", block(self.app, "\nfunction spotifySection("), "Spotify's box finds them the same way")
+
+
+FINDS = r"""
+const fold = (t) => (t || "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase();
+%(code)s
+const lists = ["Raw Acid Techno · Squat Party", "Acid", "Nonstop Hard Trance · Peak Hour", "Hardcore, Hard Acid & Frenchcore · Flat Out", "Favourites"];
+const found = (typed) => lists.filter((n) => nameFits(n, typed));
+console.log(JSON.stringify({ squat: found("squat"), anyOrder: found("party  RAW"), acid: found("acid"), accents: nameFits("Café del Mar", "cafe"), blank: found("  ").length, nothing: found("dubstep") }));
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "needs node to run the page's own code")
+class FindingYourPlaylists(unittest.TestCase):
+    """What the box in Add to playlist finds, with the page's own nameFits."""
+
+    @classmethod
+    def setUpClass(cls):
+        code = re.search(r"^const nameFits = .*$", read("app.js"), re.M).group(0)
+        run = subprocess.run(["node", "-e", FINDS % dict(code=code)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        if run.returncode:
+            raise AssertionError(run.stderr)
+        cls.out = json.loads(run.stdout)
+
+    def test_part_of_a_name_finds_it(self):
+        self.assertEqual(self.out["squat"], ["Raw Acid Techno · Squat Party"])
+
+    def test_words_in_any_order_and_any_capitals(self):
+        self.assertEqual(self.out["anyOrder"], ["Raw Acid Techno · Squat Party"])
+
+    def test_a_word_finds_every_list_with_it(self):
+        self.assertEqual(self.out["acid"], ["Raw Acid Techno · Squat Party", "Acid", "Hardcore, Hard Acid & Frenchcore · Flat Out"])
+
+    def test_accents_aside(self):
+        self.assertTrue(self.out["accents"])
+
+    def test_nothing_typed_shows_them_all_and_a_new_name_none(self):
+        self.assertEqual(self.out["blank"], 5)
+        self.assertEqual(self.out["nothing"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

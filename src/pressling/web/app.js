@@ -1575,6 +1575,7 @@ function tookLists(r) { // the app answers every change with your playlists as t
   indexLists();
   if (drawerSong) paintPanel();
 }
+const nameFits = (name, typed) => fold(typed).split(/\s+/).filter(Boolean).every((word) => fold(name).includes(word)); // a playlist found by what you type: each word somewhere in its name, in any order, capitals and accents aside
 function addToList(ids, what) { // one song or a whole list, into a playlist you have or a new one
   if (!ids.length) return toast("There are no songs to add.");
   const landed = (r, p) => {
@@ -1586,7 +1587,7 @@ function addToList(ids, what) { // one song or a whole list, into a playlist you
   modal(spotify ? `Add ${what} to a playlist` : `Add ${what} to a local playlist`, (box) => {
     if (spotify) box.classList.add("two-lists");
     const said = el("p", { class: "modal-said", role: "alert" });
-    const name = el("input", { type: "text", maxlength: 100, placeholder: "Name for a new playlist", "aria-label": "Name for a new playlist", spellcheck: "false", autocomplete: "off" });
+    const name = el("input", { type: "text", maxlength: 100, placeholder: "Find a playlist, or name a new one", "aria-label": "Find a playlist, or name a new one", spellcheck: "false", autocomplete: "off" }); // it finds yours as you type, and Make it starts one called what's typed
     const make = async () => {
       if (!name.value.trim()) return name.focus();
       const r = await post("/api/playlists/new", { name: name.value, ids });
@@ -1594,8 +1595,7 @@ function addToList(ids, what) { // one song or a whole list, into a playlist you
       box.close();
       landed(r, r.made);
     };
-    name.addEventListener("keydown", (e) => { if (e.key === "Enter") make(); });
-    const rows = (S.meta.own_playlists || []).map((p) => {
+    const row = (p) => {
       const have = S.lists.get(OWN + p.id), inside = ids.filter((id) => have.has(id)), missing = ids.length - inside.length;
       const add = el("button", { class: "modal-row", type: "button", disabled: !missing, onclick: async () => {
         const r = await post("/api/playlists/add", { list: p.id, ids });
@@ -1614,10 +1614,21 @@ function addToList(ids, what) { // one song or a whole list, into a playlist you
         toast(`Took ${ids.length === 1 ? what : plural(inside.length, "song")} out of ${p.name}.`);
         if (new URLSearchParams(location.hash.split("?")[1] || "").get("playlist") === OWN + p.id) route();
       } }, icon("minus", 14), "Take out"));
+    };
+    const mine = S.meta.own_playlists || [], yours = el("div", { class: "modal-list own" }), none = el("p", { class: "note", hidden: true }, "None of your playlists has that in its name. Make it starts a new one.");
+    const paint = () => { const found = mine.filter((p) => nameFits(p.name, name.value)); yours.replaceChildren(...found.map(row)); none.hidden = found.length > 0; return found; };
+    name.addEventListener("input", paint);
+    name.addEventListener("keydown", (e) => { // Enter starts a new playlist only when none of yours has that in its name. Otherwise it goes to the first one found, and Enter again adds it there
+      if (e.key !== "Enter") return;
+      e.preventDefault(); // (so this Enter doesn't also press the row it lands on)
+      if (!paint().length) return make();
+      const first = yours.querySelector(".modal-row:not(:disabled)");
+      if (first) first.focus();
     });
-    const fromSpotify = (words, again) => { box.close(); toast(words); if (again) safeLoad().then((ok) => ok && route()); }; // (Spotify's own copy went in: the page reads the playlist again)
+    paint();
+    const fromSpotify =(words, again) => { box.close(); toast(words); if (again) safeLoad().then((ok) => ok && route()); }; // (Spotify's own copy went in: the page reads the playlist again)
     return [el("div", { class: "inline-form" }, name, el("button", { class: "btn small", type: "button", onclick: make }, "Make it")), spotify ? el("h3", { class: "modal-head" }, "Your playlists") : null,
-      rows.length ? el("div", { class: "modal-list own" }, rows) : null, said, ...(spotify ? spotifySection(one, fromSpotify) : [])];
+      mine.length ? yours : null, mine.length ? none : null, said, ...(spotify ? spotifySection(one, fromSpotify) : [])];
   });
 }
 /* Favourites: a playlist like any other, with a button of its own. So it plays, exports and goes to Spotify the same way. */
@@ -1673,7 +1684,7 @@ function spotifySection(s, done) { // a song's Spotify playlists, in Add to play
       : null;
     return other ? el("div", { class: "modal-pair" }, add, other) : add;
   };
-  const paint = () => list.replaceChildren(...names.filter((n) => fold(n).includes(fold(find.value))).map(row));
+  const paint = () => list.replaceChildren(...names.filter((n) => nameFits(n, find.value)).map(row));
   find.addEventListener("input", paint);
   paint();
   return [el("h3", { class: "modal-head" }, "On Spotify"),
