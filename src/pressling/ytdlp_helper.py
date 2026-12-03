@@ -66,8 +66,9 @@ def audio(video_id, outdir):
 
 
 if __name__ == "__main__":
-    try:
+    try:  # its caller reads both as UTF-8; a pipe's own default on Windows is the ANSI code page, and yt-dlp's warnings name videos ("Can’t")
         sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     except (AttributeError, OSError):
         pass
     cmd = sys.argv[1]

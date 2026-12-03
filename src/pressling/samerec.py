@@ -34,8 +34,13 @@ def _probe(p, entry):
 
 
 def duration(p):
-    return float(subprocess.run(["ffprobe", "-v", "quiet", "-show_entries", "format=duration", "-of", "csv=p=0", p],
-                                capture_output=True, text=True).stdout)
+    """The file's length in seconds. ValueError when ffprobe can't give one, with ffprobe's reason."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", p],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")  # the reason names the file, in UTF-8
+    try:
+        return float(r.stdout)
+    except ValueError:
+        raise ValueError(f"no length for {os.path.basename(p)}: {r.stderr.strip()[-200:] or 'ffprobe said nothing'}") from None
 
 
 RUN_SLACK_S = 1.5  # how far a chunk may be found from where the chunk before it says it should be
@@ -146,7 +151,7 @@ def scratch(parent):
 def fetch_audio(video_id, folder, timeout=None, stopping=None):
     """A video's audio, into a scratch() folder (with the yt-dlp interpreter from the config). Past `timeout`, or once `stopping` is set, it's given up on."""
     try:
-        out, err = fp.run_or_give_up([ytdlp_python(), "-I", os.path.join(HERE, "ytdlp_helper.py"), "audio", video_id, folder], timeout, stopping, text=True, encoding="utf-8")
+        out, err = fp.run_or_give_up([ytdlp_python(), "-I", os.path.join(HERE, "ytdlp_helper.py"), "audio", video_id, folder], timeout, stopping, text=True, encoding="utf-8", errors="replace")
     except fp.GaveUp as ex:
         return {"error": str(ex)}
     except OSError as ex:

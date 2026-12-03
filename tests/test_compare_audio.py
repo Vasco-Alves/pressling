@@ -466,6 +466,31 @@ class EndingAProgram(unittest.TestCase):
             self.assertEqual(fpcompare.fingerprint("a.mp3"), [])
 
 
+class TheHelperWritesUtf8(unittest.TestCase):
+    """yt-dlp's warnings name videos, and a pipe's own default on Windows is the ANSI code page: a "’" came back as a byte UTF-8 can't read,
+    and what the helper said was lost. The real helper is run here, with a stand-in for yt-dlp beside it."""
+    STAND_IN = """
+class YoutubeDL:
+    def __init__(self, opts): self.opts = opts
+    def __enter__(self): return self
+    def __exit__(self, *exc): return False
+    def extract_info(self, url, download=False):
+        self.opts["logger"].warning("Can\\u2019t play this one")
+        return {"entries": [{"id": "abcdefghijk", "title": "It\\u2019s A Song", "channel": "Someone", "duration": 300, "view_count": 5}]}
+"""
+
+    def test_what_it_says_comes_back_as_utf8(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        shutil.copy(os.path.join(os.path.dirname(samerec.__file__), "ytdlp_helper.py"), folder)
+        with open(os.path.join(folder, "yt_dlp.py"), "w", encoding="utf-8") as f:
+            f.write(self.STAND_IN)
+        # -E -s leave out your settings as -I does, but keep the helper's folder on the path, where the stand-in is
+        said = subprocess.run([sys.executable, "-E", "-s", os.path.join(folder, "ytdlp_helper.py"), "search", "a song", "1"], capture_output=True, timeout=60)
+        self.assertIn("Can’t play this one", said.stderr.decode("utf-8"))  # strictly: anything else isn't UTF-8
+        self.assertEqual(json.loads(said.stdout.decode("utf-8"))[0]["title"], "It’s A Song")
+
+
 class WhichVersionTheVideoIs(unittest.TestCase):
     OPTIONS = [dict(pos="A1", title="Song (Barn Mix)", dur="7:00"), dict(pos="B1", title="Song (Dub)", dur="6:00")]
 

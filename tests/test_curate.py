@@ -1227,13 +1227,46 @@ class NothingFetchedIsKept(Base):
         with open(self.out, encoding="utf-8") as f:
             return json.load(f)[0]
 
-    def run_better(self, same=(True, {"ber": 0.1, "how": "fingerprints match"}), fails=None, item=None, found=(), hf=(-60.0, -40.0)):
+    def run_better(self, same=(True, {"ber": 0.1, "how": "fingerprints match"}), fails=None, item=None, found=(), hf=(-60.0, -40.0), length=None, items=None):
         with open(self.items, "w", encoding="utf-8") as f:
-            json.dump([item or self.ITEM], f)
-        with mock.patch.object(better_copies, "yt", return_value=list(found)), mock.patch.object(better_copies.d, "get", return_value=self.RELEASE) as self.get, mock.patch.object(samerec, "duration", return_value=314.0), \
+            json.dump(items or [item or self.ITEM], f)
+        with mock.patch.object(better_copies, "yt", return_value=list(found)), mock.patch.object(better_copies.d, "get", return_value=self.RELEASE) as self.get, mock.patch.object(samerec, "duration", return_value=314.0, side_effect=length), \
                 mock.patch.object(samerec, "hf_db", side_effect=list(hf)), mock.patch.object(samerec, "same_recording", return_value=same, side_effect=fails), mock.patch.object(better_copies.subprocess, "run") as self.run:
             better_copies.main([self.items, self.out, os.path.join(self.work, "better"), os.path.join(self.root, "cache")])
         return self.result()
+
+    def test_a_fetched_copy_that_cannot_be_read_is_noted_and_the_next_one_is_tried(self):
+        def length(path):  # the copy linked on the record can't be read (a virus scan still holding it, say); the one the search finds can
+            if os.path.basename(path).startswith("abcdefghijk"):
+                raise ValueError("no length for abcdefghijk.webm: ffprobe said nothing")
+            return 314.0
+
+        video = dict(id="bcdefghijkl", title="Woody McBride - Electris", duration=314, channel="Someone", views=5)
+        result = self.run_better(found=[video], length=length)
+        self.assertEqual([t["id"] for t in result["tried"]], ["abcdefghijk", "bcdefghijkl"])
+        self.assertIn("couldn't read the fetched audio", result["tried"][0]["error"])
+        self.assertEqual(result["accepted"]["url"], "https://www.youtube.com/watch?v=bcdefghijkl")
+        self.assertEqual(self.left(), [])
+
+    def test_a_song_that_cannot_be_read_is_noted_and_the_run_goes_on(self):
+        def length(path):
+            if path == "gone.mp3":
+                raise ValueError("no length for gone.mp3: No such file or directory")
+            return 314.0
+
+        self.run_better(items=[dict(self.ITEM, key="0", src="gone.mp3"), self.ITEM], length=length)
+        with open(self.out, encoding="utf-8") as f:
+            first, second = json.load(f)
+        self.assertIn("couldn't be looked at: no length for gone.mp3", first["error"])
+        self.assertIsNone(first["accepted"])
+        self.assertEqual(second["accepted"]["url"], self.WATCH)
+        self.assertIn("couldn't be looked at", self.stdout.getvalue())
+
+    def test_a_length_ffprobe_cannot_read_comes_with_its_reason(self):
+        said = mock.Mock(stdout="", stderr="C:\\work\\abcdefghijk.webm: Invalid data found when processing input\n")
+        with mock.patch.object(samerec.subprocess, "run", return_value=said):
+            with self.assertRaisesRegex(ValueError, "abcdefghijk.webm: .*Invalid data found"):
+                samerec.duration("C:\\work\\abcdefghijk.webm")
 
     def run_videos(self):
         self.there = []

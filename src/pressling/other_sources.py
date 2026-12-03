@@ -96,7 +96,7 @@ def try_musicbrainz(it, cache):
 
 def yt(*args):
     try:
-        r = subprocess.run([ytdlp_python(), "-I", os.path.join(HERE, "ytdlp_helper.py"), *args], capture_output=True, text=True, encoding="utf-8")
+        r = subprocess.run([ytdlp_python(), "-I", os.path.join(HERE, "ytdlp_helper.py"), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
     except OSError as ex:
         return {"error": str(ex)}
     try:
