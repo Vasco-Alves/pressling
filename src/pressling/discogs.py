@@ -148,8 +148,8 @@ def base_title(s):
 
 
 def clean_name(name):
-    """Drop Discogs disambiguation suffixes like 'Equator (3)'."""
-    return re.sub(r"\s\(\d+\)$", "", (name or "").strip())
+    """Drop Discogs disambiguation suffixes like 'Equator (3)', and the star it puts after a name printed its own way ("A*S*Y*S*" is A*S*Y*S)."""
+    return re.sub(r"(?<=\S)\*$", "", re.sub(r"\s\(\d+\)$", "", (name or "").strip()))
 
 
 def spellings(title):
@@ -176,7 +176,7 @@ def cond_release(r):
         "master_id": r.get("master_id"), "uri": r.get("uri"),
         "tracklist": [{"pos": t.get("position"), "type": t.get("type_"), "title": t.get("title"),
                        "dur": t.get("duration"), "artists": cond_artists(t.get("artists")),
-                       "extra": [{"name": clean_name(e.get("name")), "role": e.get("role")}
+                       "extra": [{"name": clean_name(e.get("name")), "anv": e.get("anv") or "", "role": e.get("role")}
                                  for e in t.get("extraartists", [])]}
                       for t in r.get("tracklist", [])],
         "extra": [{"name": clean_name(e.get("name")), "role": e.get("role"), "tracks": e.get("tracks")}

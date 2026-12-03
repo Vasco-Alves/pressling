@@ -22,7 +22,7 @@ import threading
 import urllib.error
 import urllib.request
 
-from . import curate, folders, keys, other_sources, samerec, spotify, swap, tagwriter, webapp
+from . import curate, folders, keys, other_sources, resolve, samerec, spotify, swap, tagwriter, webapp
 
 NEAR_S = 3  # an official upload this close to Spotify's length is the same release: both are made from the files its distributor delivers
 LOOK_AGAIN_DAYS = 30  # a song with no official upload yet is looked for again after this long: uploads keep coming
@@ -410,22 +410,49 @@ def original_year(title, details, found=None):
     return str(min(years)) if years else ""
 
 
-def official_tags(entry, details, found=None, kind=""):
+LABEL_NOTE = re.compile(r"\s*\([^()]*\b(?:records?|recordings|music|label|productions)\b[^()]*\)\s*$", re.I)  # how Spotify tells two artists of one name apart: "Tim Taylor (Missile Records)"
+MIXED_BY = re.compile(r"\b(?:re-?mix|mix|edit|re-?work|version|dub|bootleg|rmx|vip|re-?fix|remake)\b", re.I)
+ALBUM_KIND = re.compile(r"\s+-\s+(?:EP|Single)\s*$", re.I)  # "Senseless - EP": the store's word for the release, not its title
+
+
+def _without_remixers(credit, title):
+    """Spotify's credit without whoever the title says made its mix: "Soundgrabber & The Crow" for "Acid Fighter (The Crow Remix)" is Soundgrabber's song, and
+    a remixer stays in the mix's name. The first name stays, whatever the title says."""
+    said = resolve.tokens(" ".join(note for note in re.findall(r"\(([^()]*)\)", title or "") if MIXED_BY.search(note)))
+    return credit[:1] + [a for a in credit[1:] if not (resolve.tokens(a) and resolve.tokens(a) <= said)]
+
+
+def official_tags(entry, details, found=None, kind="", spellings=None):
     """The tags a brought song goes in with when its official upload is what there is to go by: credited as on Spotify, titled as its release has it, the release's
     album unless it's a single, and the year it first came out (original_year). The link is the upload, and the cover its art.
     `kind` is what Discogs says that release is (curate.release_kind). A single is named after a song (this one, or the A-side of a B-side's), or after its songs
     ("Song / Other Song"), so it's no album. A compilation isn't the song's album either when Discogs has the song's own record with this very version on it
-    (`found`): that record's album and cover are the song's. A mix no record of the song's own has may well be from the compilation."""
+    (`found`): that record's album and cover are the song's. A mix no record of the song's own has may well be from the compilation. With the song's own record,
+    the link and the cover are the record's (the upload stays as where it came from).
+    The credit leaves out the label Spotify adds to tell two artists of one name apart, and the remixers the title names. A name in a store's capitals is
+    written as your library writes it (`spellings`: resolve.artist_spellings): "NOSTRUM" is Nostrum when your library says so. A way your library already
+    writes it stays ("REXANTHONY", "DJ ARNE L II"), and so does any other difference: each record prints a name its own way ("Gary D." and "Gary D")."""
     title = as_title(details.get("title") or entry.get("title") or "")
-    album = str(details.get("album") or "")
-    cover = f"https://i.ytimg.com/vi/{entry['url'][-11:]}/maxresdefault.jpg"
+    album = ALBUM_KIND.sub("", str(details.get("album") or ""))
+    link, cover = entry["url"], f"https://i.ytimg.com/vi/{entry['url'][-11:]}/maxresdefault.jpg"
+    if own_record(found, title):
+        link, cover = found.get("discogs") or link, found.get("cover_url") or cover
     if not album or _version(album)[0] == _version(title)[0] or _version(title)[0] in (_version(part)[0] for part in album.split(" / ")) or kind == "single":
         album = ""
     elif kind == "compilation" and own_record(found, title):
-        album, cover = found.get("album") or "", found.get("cover_url") or cover
+        album = found.get("album") or ""
     spelled = {keys.plain(a): a for a in details.get("artists") or [] if isinstance(a, str) and a.strip()}  # Spotify's credit, each name as the release spells it: "GIGI D'AGOSTINO" is Gigi D'Agostino
-    credit = [spelled.get(keys.plain(a), a) for a in credit_of(entry)] or list(spelled.values())
-    return dict(artist=" & ".join(credit), title=title, album=album, year=original_year(title, details, found), discogs=entry["url"], cover_url=cover)
+    credit = [LABEL_NOTE.sub("", a) for a in credit_of(entry)]
+    credit = [as_your_library_writes(spelled.get(keys.plain(a), a), spellings or {}) for a in credit] or list(spelled.values())
+    return dict(artist=" & ".join(_without_remixers(credit, title)), title=title, album=album, year=original_year(title, details, found), discogs=link, cover_url=cover)
+
+
+def as_your_library_writes(name, spellings):
+    """A name in a store's capitals ("NOSTRUM"), as your library writes it ("Nostrum"). A way your library already writes it stays, as does a name that differs
+    in more than capitals."""
+    ways = spellings.get(keys.plain(name)) or []
+    same = [w for w in ways if w.casefold() == name.casefold()]
+    return name if name in ways or not same else same[-1]
 
 
 def own_record(found, title):

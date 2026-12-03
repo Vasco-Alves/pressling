@@ -201,6 +201,9 @@ def judge(item, found):
             return f'Your file says "{note}", and the record doesn\'t list that.'
     if (how.startswith("only version") or "share this exact title" in how) and resolve.paren(title) and not notes:
         return f'The record only lists "{title}", and your file doesn\'t name a mix.'
+    options = [o for o in found.get("options") or [] if isinstance(o, dict)]
+    if how.startswith("length matches") and not notes and not item.get("mix") and options and all(o.get("remix") for o in options):  # (and no other pressing or record has the song itself at its length)
+        return f'Your file doesn\'t name a mix, and the record has only remixes of the song. By length it\'s closest to "{title}".'
     return ""
 
 
@@ -280,6 +283,16 @@ def other_readings(item):
             tried.add(names)
             found.append(reading)
     return found
+
+
+def spotify_spelling(item, entry):
+    """A song brought from Spotify, looked up under its artist as Spotify spells the name when the file's name can't: "A*S*Y*S" is "ASYS" in a file name, and
+    Discogs finds the artist only the first way. The file's spelling is tried after it."""
+    from . import bring
+    named, credit = item.get("search_artist") or "", bring.credit_of(entry)
+    if not credit or not named or credit[0] == named or keys.plain(credit[0]) != keys.plain(named):
+        return item
+    return dict(item, search_artist=credit[0], alt_artist=named, artist=(item.get("artist") or named).replace(named, credit[0], 1))
 
 
 def lookup(item, history, library_keys):
@@ -371,7 +384,7 @@ class Run:
         self.looked, self.stopped = 0, False
         self.covers, self.writer, self.history, self.library_keys = None, None, {}, {}
         self.comparing, self.fetch_fails, self.said = False, 0, ""
-        self.brought, self.list_genres = None, None  # songs Bring to local fetched, and the genres in your Spotify playlists: read when first needed
+        self.brought, self.list_genres, self.spellings = None, None, None  # songs Bring to local fetched, the genres in your Spotify playlists, how your library spells its artists: read when first needed
         self.last_dup = None  # the song of yours the last write found already there
 
     # ---------------- files ----------------
@@ -493,6 +506,8 @@ class Run:
             self.songs.pop(key, None)
             self.added.append(name)
             resolve.remember_in_library(self.library_keys, os.path.splitext(os.path.basename(row["dest"]))[0], row["dest"])
+            if self.spellings is not None and status == "ok":
+                resolve.remember_spelling(self.spellings, tags["artist"])
             self.say(f"  added    {name}  ({tags['genre']})")
             return True
         m = re.match(r"skipped: already in library \((.+)\)$", status)
@@ -524,10 +539,12 @@ class Run:
 
     def _judged(self, key, item, said=""):
         """Look the song up, then add it or leave it waiting. True once what you said has been dealt with: the song went in, or it waits with your words kept for the next run."""
+        entry = None if said else self._brought(item)
+        if entry:
+            item = spotify_spelling(item, entry)
         used, found = lookup(item, self.history, self.library_keys)
         self.looked += 1
         why = judge(used, found)
-        entry = None if said else self._brought(item)
         if entry and found.get("status") == "dup":
             heard = self._brought_again(key, item, found, entry)
             if heard:
@@ -576,12 +593,12 @@ class Run:
         heard = item.get("secs") or 0
         if not details or not any(type(s) in (int, float) and abs(heard - s) <= bring.NEAR_S + 1 for s in (entry.get("secs"), details.get("secs"))):  # not the very file that was brought
             return None
-        tags = bring.official_tags(entry, details, found)
+        tags = bring.official_tags(entry, details, found, spellings=self._spellings())
         if not why and resolve.d.base_title(tags["album"]) == resolve.d.base_title(found.get("album") or ""):  # the compilation is where its upload is from: the record says it all
             return None
         kind = release_kind(tags["album"], (bring.credit_of(entry) or details.get("artists") or [""])[0], compilations=bring.own_record(found, tags["title"])) if tags["album"] else ""
         if kind:  # a single's title, or a compilation's when Discogs has the song's own record, isn't the song's album
-            tags = bring.official_tags(entry, details, found, kind)
+            tags = bring.official_tags(entry, details, found, kind, spellings=self._spellings())
         genres, whence = self._genres_for(found, entry)
         if not genres or not tags["artist"] or not tags["title"]:
             return None
@@ -595,6 +612,12 @@ class Run:
         if not done and self.last_dup:  # a song of that name is in your library: perhaps this very recording
             self._brought_again(key, item, dict(reasons=[f"already in library: {self.last_dup}"]), entry)
         return done
+
+    def _spellings(self):
+        """How your library writes its artists (resolve.artist_spellings), read from the log once a run, when first needed."""
+        if self.spellings is None:
+            self.spellings = resolve.artist_spellings(self.paths["log"])
+        return self.spellings
 
     def _brought_again(self, key, item, found, entry):
         """A song Bring to local fetched that the lookup takes for one already in your library. If they're the very same recording, by their sound, that's noted
