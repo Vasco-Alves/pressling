@@ -152,5 +152,75 @@ class DiscogsIndexKept(unittest.TestCase):
         self.assertEqual(webapp.discogs_index(os.path.join(self.root, "nowhere"), self.kept), ({}, {}))
 
 
+def pressing(rid, year, name, *descriptions):
+    return dict(id=rid, master_id=72021, labels=[dict(name="TeC")], country="UK", year=year, formats=[dict(name=name, descriptions=list(descriptions))],
+                title="In Worship Of False Idols", tracklist=[])
+
+
+class WhichPressingStandsForTheRecord(unittest.TestCase):
+    """A song linked to a master shows one pressing's label, country and look: a CD in its case, a cassette in its box. Baby Doc & The Dentist's
+    In Worship Of False Idols came out in 1995 on CD, cassette and vinyl, and the page showed a song from the CD as a cassette, the first file
+    it happened to read. Of the earliest pressings, Discogs' main release comes first, then a regular pressing before a promo."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp(prefix="pressling-pressings-")
+        self.addCleanup(shutil.rmtree, self.folder, True)
+
+    def save(self, name, body):
+        with open(os.path.join(self.folder, name), "w", encoding="utf-8") as f:
+            json.dump(body, f)
+
+    def the_record(self):
+        self.save("4ad62f.json", pressing(24252566, 1995, "Cassette", "Album", "Stereo"))  # the first file read, as on the person's computer
+        self.save("7959a6.json", pressing(88097, 1995, "CD", "Album", "Mixed"))
+        self.save("c97d12.json", pressing(2009487, 1995, "Vinyl", "LP", "Compilation", "White Label", "Promo"))
+        self.save("f22e62.json", pressing(83680, 1995, "Vinyl", '12"', "45 RPM"))
+        self.save("ce6911.json", dict(id=72021, main_release=88097, year=1995, title="In Worship Of False Idols", versions_url="x"))
+
+    def test_the_main_release_of_the_earliest_year(self):
+        self.the_record()
+        releases, masters = webapp.discogs_index(self.folder)
+        self.assertEqual(masters[72021]["format"], "CD, Album, Mixed")
+        self.assertEqual(sorted(releases), [83680, 88097, 2009487, 24252566], "a master isn't a release")
+
+    def test_without_the_master_a_regular_pressing_before_a_promo(self):
+        self.save("a.json", pressing(2009487, 1995, "Vinyl", "LP", "White Label", "Promo"))
+        self.save("b.json", pressing(24252566, 1995, "Cassette", "Album"))
+        self.assertEqual(webapp.discogs_index(self.folder)[1][72021]["format"], "Cassette, Album")
+
+    def test_the_earliest_year_still_comes_first(self):
+        self.save("a.json", pressing(88097, 1996, "CD", "Album"))
+        self.save("b.json", pressing(83680, 1995, "Vinyl", '12"'))
+        self.save("m.json", dict(id=72021, main_release=88097, year=1995))
+        self.assertEqual(webapp.discogs_index(self.folder)[1][72021]["format"], 'Vinyl, 12"')
+
+    def test_a_year_that_is_a_word_doesnt_stop_the_others(self):
+        self.save("a.json", pressing(1, "1995?", "Cassette"))
+        self.save("b.json", pressing(2, 1997, "CD"))
+        self.assertEqual(webapp.discogs_index(self.folder)[1][72021]["format"], "CD")
+
+    def test_a_masters_main_release_is_kept_for_the_next_start(self):
+        self.the_record()
+        kept = os.path.join(tempfile.mkdtemp(prefix="pressling-kept-"), "discogs_index.json")
+        self.addCleanup(shutil.rmtree, os.path.dirname(kept), True)
+        first = webapp.discogs_index(self.folder, kept)
+        with mock.patch.object(webapp, "_release_info", side_effect=AssertionError("a saved answer was opened")):
+            self.assertEqual(webapp.discogs_index(self.folder, kept), first)
+        self.assertEqual(first[1][72021]["format"], "CD, Album, Mixed")
+
+    def test_what_an_older_pressling_kept_is_read_again(self):
+        self.the_record()
+        kept = os.path.join(tempfile.mkdtemp(prefix="pressling-kept-"), "discogs_index.json")
+        self.addCleanup(shutil.rmtree, os.path.dirname(kept), True)
+        webapp.discogs_index(self.folder, kept)
+        with open(kept, encoding="utf-8") as f:
+            old = json.load(f)
+        old["version"] = 1  # as 0.1.31 kept it, when a master's answer gave nothing
+        old["answers"]["ce6911.json"][2] = None
+        with open(kept, "w", encoding="utf-8") as f:
+            json.dump(old, f)
+        self.assertEqual(webapp.discogs_index(self.folder, kept)[1][72021]["format"], "CD, Album, Mixed")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -26,7 +26,7 @@ import unicodedata
 import urllib.parse
 import webbrowser
 
-from . import config, folders, library, saving, tagwriter
+from . import config, folders, library, resolve, saving, tagwriter
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8"), "/glass.css": ("glass.css", "text/css; charset=utf-8"), "/hifi.css": ("hifi.css", "text/css; charset=utf-8"),
@@ -215,18 +215,21 @@ def release_format(j):
     return ", ".join(x for x in [first.get("name") or "", *[d for d in first.get("descriptions") or [] if "RPM" not in d]] if x)
 
 
-INDEX_VERSION = 1  # change it when _release_info's answer changes: what was kept from before is then read again
+INDEX_VERSION = 2  # change it when _release_info's answer changes: what was kept from before is then read again (2: a master's main release too)
 INDEX_FIELDS = frozenset(("id", "master", "label", "country", "year", "format", "tracks", "title", "file"))
+MASTER_FIELDS = frozenset(("id", "main"))
 
 
 def _release_info(path, name):
-    """What the page needs from one saved Discogs answer, or None when it isn't a release (a search, a master, a damaged file)."""
+    """What the page needs from one saved Discogs answer: a release's details, or a master's main release. None for anything else (a search, a damaged file)."""
     try:
         with open(path, encoding="utf-8") as f:
             j = json.load(f)
     except (OSError, ValueError):
         return None
     try:
+        if isinstance(j, dict) and "id" in j and not j.get("labels") and j.get("main_release"):  # a master: the pressing Discogs shows it as
+            return dict(id=j["id"], main=j["main_release"])
         if not isinstance(j, dict) or not j.get("labels") or "id" not in j:
             return None
         label = re.sub(r"\s*\(\d+\)$", "", j["labels"][0].get("name") or "").strip()
@@ -247,7 +250,16 @@ def _kept_index(path):
     if not isinstance(kept, dict) or kept.get("version") != INDEX_VERSION or not isinstance(kept.get("answers"), dict):
         return {}
     return {name: v for name, v in kept["answers"].items() if isinstance(v, list) and len(v) == 3 and type(v[0]) is int and type(v[1]) is int
-            and (v[2] is None or (isinstance(v[2], dict) and INDEX_FIELDS <= set(v[2])))}
+            and (v[2] is None or (isinstance(v[2], dict) and (INDEX_FIELDS <= set(v[2]) or MASTER_FIELDS <= set(v[2]))))}
+
+
+def _stands_for(pressing, main):
+    """How a pressing ranks to stand for its master (the lowest first): the earliest year, then the release Discogs shows the record as,
+    then a regular pressing before a promo or a white label, then the one Discogs had first. Not just the first file read: In Worship Of False
+    Idols came out in 1995 on CD, cassette and vinyl, and the page showed a cassette for a song from the CD."""
+    rid, found = pressing
+    year = found["year"] if type(found["year"]) is int else 9999
+    return (year, rid != main, any(word in str(found["format"]) for word in resolve.SPECIAL), rid if type(rid) is int else float("inf"))
 
 
 def discogs_index(cache_dir, kept_path=""):
@@ -272,19 +284,22 @@ def discogs_index(cache_dir, kept_path=""):
             saving.write(kept_path, lambda f: json.dump(dict(version=INDEX_VERSION, answers=now), f, ensure_ascii=False), encoding="utf-8", errors="replace")
         except (OSError, ValueError, TypeError):  # kept for speed only: the next start reads the answers again
             pass
-    releases, masters = {}, {}
+    releases, mains, pressings = {}, {}, {}
     for name, _ in listing:
         info = now[name][2]
         if not info:
             continue
         try:
+            if "main" in info:
+                mains[info["id"]] = info["main"]
+                continue
             found = {k: info[k] for k in ("label", "country", "year", "format", "tracks", "title", "file")}
             releases[info["id"]] = found
-            mid = info["master"]
-            if mid and (mid not in masters or found["year"] < masters[mid]["year"]):  # the earliest pressing
-                masters[mid] = found
+            if info["master"]:
+                pressings.setdefault(info["master"], []).append((info["id"], found))
         except (TypeError, KeyError):  # one odd saved answer (an id that's a list, a year that's a word) is simply skipped
             continue
+    masters = {mid: min(these, key=lambda p, main=mains.get(mid): _stands_for(p, main))[1] for mid, these in pressings.items()}  # the earliest pressing (_stands_for)
     return releases, masters
 
 
