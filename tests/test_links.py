@@ -483,6 +483,12 @@ class ThePage(unittest.TestCase):
         self.assertIn('fetch("/api/fetched"', self.body_of("\nfunction latelyPart("))
         self.assertIn('post("/api/links/start", { text: text.value })', self.body_of("\nfunction linksForm("))
 
+    def test_with_dozens_of_playlists_only_the_first_few_show(self):
+        fill = self.body_of("\nasync function fillBring(")
+        self.assertRegex(self.app, r"const BRING_SHOWN = \d+;")
+        self.assertIn("cards.slice(0, BRING_SHOWN)", fill)
+        self.assertIn('open: asked >= BRING_SHOWN }, el("summary", {}, `Show ${plural(cards.length - BRING_SHOWN, "more playlist")}`)', fill, "the rest folded, open when the playlist asked for is among them")
+
     def test_the_old_places_lead_to_it(self):
         self.assertIn('href: "#/get"', self.body_of("\nfunction pageCheck("), "To check's Get songs button")
         self.assertIn("#/get?${q2({ list: name })}", self.app, "a playlist's Bring to local")

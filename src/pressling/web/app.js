@@ -1829,6 +1829,7 @@ function pageAdd(params) {
 
 /* ---------- get songs: what brings songs into your downloads folder for Curate, the links you paste and the songs you only have on Spotify, and what became of them ---------- */
 const BRING_EACH_S = 25; // about how long one song takes: looking for its upload, then your downloader
+const BRING_SHOWN = 6; // playlists shown before "Show more": with dozens of them, your downloads and what became of each song would be far down the page
 let bringTimer = null, bringHidden = "", linksDraft = ""; // the run being watched; the last run's words, once you've hidden them; links pasted and not sent yet
 const bringHead = (j) => `Bringing ${fmt(Math.min(j.done + 1, j.total))} of ${fmt(j.total)} from ${j.playlist}`;
 const isFresh = (s) => s.area === "inbox" && !s.done && !s.looked && !S.decisions[`waiting:${s.key}`]; // in your downloads, and Curate hasn't looked at it yet
@@ -1950,8 +1951,9 @@ async function fillBring(body, open, folder) {
     return body.replaceChildren(...parts);
   }
   const can = o.ready && !(o.job || {}).running, some = o.playlists.filter((p) => p.left || p.brought || p.none), all = o.playlists.filter((p) => !(p.left || p.brought || p.none));
-  parts.push(some.length ? el("div", { class: "stack" }, some.map((p) => bringCard(p, can, folder, Boolean(open) && fold(p.name) === fold(open))))
-    : el("p", { class: "empty" }, "Nothing to bring: you have every song in your Spotify playlists as a file."));
+  const cards = some.map((p) => bringCard(p, can, folder, Boolean(open) && fold(p.name) === fold(open))), asked = some.findIndex((p) => Boolean(open) && fold(p.name) === fold(open));
+  parts.push(some.length ? el("div", { class: "stack" }, cards.slice(0, BRING_SHOWN)) : el("p", { class: "empty" }, "Nothing to bring: you have every song in your Spotify playlists as a file."));
+  if (cards.length > BRING_SHOWN) parts.push(el("details", { class: "twin bring-rest", open: asked >= BRING_SHOWN }, el("summary", {}, `Show ${plural(cards.length - BRING_SHOWN, "more playlist")}`), el("div", { class: "stack" }, cards.slice(BRING_SHOWN)))); // (open when the playlist you came for is among them)
   if (some.length && all.length) parts.push(el("p", { class: "note bring-all" }, `You have every song of these as files: ${all.map((p) => p.name).join(", ")}.`));
   body.replaceChildren(...parts);
   const wanted = open && body.querySelector(".bring-card[open-card]");
