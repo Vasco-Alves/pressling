@@ -125,14 +125,14 @@ def parse(base, tags):
             genre = g.group(0)
         return ""
     s = NOTE.sub(grab, s)
-    # year inside a mix note: (Gracious Mix 1994) -> (Gracious Mix)
+    # year inside a mix note: (Gracious Mix 1994) -> (Gracious Mix), and (Original Mix_1995) as Missile Records names its uploads
     def mixyear(m):
         nonlocal year
         if not a_year(m.group(2)) or re.search(r"re-?master(?:ed)?$", m.group(1), re.I):  # "(Club Mix - Remastered 2009)": the year the remaster was made, not the song's
             return m.group(0)
         year = year or int(m.group(2))
         return f"({m.group(1).strip()})"
-    s = re.sub(r"\(([^()]*?)\s+(" + YEAR + r")\)", mixyear, s)
+    s = re.sub(r"\(([^()]*?)(?:\s+|_)(" + YEAR + r")\)", mixyear, s)
     s = re.sub(r"\s+", " ", s).strip(" -")
     parts = [p.strip() for p in split_name(s) if p.strip()]
     if len(parts) == 1 and len(whole) > 1 and parts[0] == whole[0]:  # the notes were all the title there is: "Jon The Dentist - (A1)", "Lil Louis - (House)". They stay, so the artist does too. With the note in front, "(House) - Lil Louis", what's left is a title with no artist, as it always was

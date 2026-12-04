@@ -428,7 +428,8 @@ JSON-aware tool: if it stops being valid JSON, the page refuses to save answers 
   cut is the Original Radio Mix, Original Radio Edit or Radio Edit depending on the CD, and the first one read wins.
 - **Names as printed.** Credits are as printed ("DJ Mangoo", "Maskara Onda", "Wink" for Josh Wink), and another name
   ("3 Drives On A Vinyl" for Three Drives) still counts as the artist. The name itself goes in when the print only
-  writes it another way ("Cosmᴉc Gate", "Kamasutra™", "Spect-®"), and when it gives only the name's first word or adds
+  writes it another way ("Cosmᴉc Gate", "Kamasutra™", "Spect-®", "A&E Dept" for A+E Dept: the person wanted one act under
+  one name, as their remix of 1996 prints it), and when it gives only the name's first word or adds
   the record's number while the file gives the name: "Armin" for Armin van Buuren, as the person chose for
   Communication, and "Acidphase III" for Acidphase. A file that names them as printed keeps the print ("Nail", Nail
   Tolliday's; "Brain 6"). A name your library writes with other capitals goes in its way (Sharon den Adel).
@@ -441,6 +442,12 @@ JSON-aware tool: if it stops being valid JSON, the page refuses to save answers 
 - **Compilation names posing as artists.** Three "Goa Syndrome - ..." files were tracks from Cygnetic Records'
   *Goa Syndrome* compilation series (Anodynez, Imperial Project). When an "artist" has releases but none with the
   track, search release titles for the name: it may be a compilation or label.
+- **A label posing as an artist.** An official upload credited "Planet Of Drums", the label of Tim Taylor & Dan
+  Zamani's records, found only Avex's compilation Drumzilla of 1996 under that name, and went in as Tribal from it. When
+  a song is found under the file's artist only on compilations, `resolve` looks for it on the label of that name: a
+  record on it that isn't a compilation, lists the track and is no later than them is the song's own (the 12" Planet Of
+  Drums 03 of 1995), credited as it prints them, and the compilations' length stands in for a 12" that lists none.
+  Missile Records names such uploads "(Original Mix_1995)": the mix, and its year.
 - **A master's year can be later than its first pressing** (a 1995 12" under a master dated 1996). Take the earliest
   pressing's year, never the master's alone.
 - **Lengths can point the wrong way.** A "2010 Refix" listed 3 s from the file turned out not to be it; the

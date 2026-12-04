@@ -115,15 +115,16 @@ NUMBERED = re.compile(r"\s+(?:[IVX]{1,4}|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩⅪⅫ]|
 
 
 def _typed_alike(anv, name):
-    """Are these the same letters, written with lookalikes ("Cosmᴉc Gate"), other small letters, a ™, or an ® for an R ("Spect-®" is Spect-R)?"""
+    """Are these the same letters, written with lookalikes ("Cosmᴉc Gate"), other small letters, a ™, an ® for an R ("Spect-®" is Spect-R), or an & for a +
+    ("A&E Dept" is A+E Dept, as you chose for The Rabbit's Name Was...: one act, one name)?"""
     def look(s):
-        return MARKS.sub("", s).casefold().translate(LOOKALIKE)
+        return re.sub(r"\s*[&+]\s*", "+", MARKS.sub("", s).casefold().translate(LOOKALIKE))
     return look(anv) == look(name) or look(anv.replace("®", "R")) == look(name)
 
 
 def printed(a, named=""):
     """How a record prints an artist's name (Discogs' "ANV"), else their name: credits are as printed ("DJ Mangoo", "Maskara Onda", "3 Drives On A Vinyl" for
-    Three Drives). The name itself when the print only writes it another way ("Cosmᴉc Gate", "Kamasutra™", "Spect-®"; a name in capitals stays as printed:
+    Three Drives). The name itself when the print only writes it another way ("Cosmᴉc Gate", "Kamasutra™", "Spect-®", "A&E Dept"; a name in capitals stays as printed:
     "REXANTHONY"), and when it gives only the name's first word or adds the record's number to it, while `named`, the artists the file credits, gives the
     name: "Armin" is Armin van Buuren, as you chose for Communication, and "Acidphase III" is Acidphase. A file that names them as printed keeps the print
     ("Nail", Nail Tolliday's; "Brain 6")."""
@@ -726,6 +727,22 @@ def various_record(r):
     return result_artist(r) == "Various" and not d.is_comp(formats) and not any("Mixed" in f for f in formats) and any(x in formats for x in ("EP", "Single", "Maxi-Single", "Mini-Album"))
 
 
+def on_the_label(name, title, compilations):
+    """The song's own record when the name a file gives as the artist is a label's. Found under that name only on compilations (Avex's Drumzilla of 1996 is
+    credited to Planet Of Drums), the song is looked for on the label of that name: [(master key, its pressings)] of the records on it that list the track and
+    aren't compilations, from no later than those (Tim Taylor & Dan Zamani's 12" Planet Of Drums 03 of 1995), earliest first. [] when there's none."""
+    groups, kept = {}, []
+    for r in d.search(label=name, track=title):  # (the search also brings back records whose credits only mention the name: Drumzilla, on Avex Trax)
+        if not d.is_comp(r.get("format")) and result_artist(r) != "Various" and any(norm(label) == norm(name) for label in r.get("label") or []):
+            groups.setdefault(r.get("master_id") or f"r{r['id']}", []).append(r)
+    since = min(year_of(r) for r in compilations)
+    for key, rs in sorted(((k, rs) for k, rs in groups.items() if min(year_of(r) for r in rs) <= since), key=lambda kv: min(year_of(r) for r in kv[1])):
+        rel = d.get(f"/releases/{min(rs, key=lambda r: (not regular(r), year_of(r)))['id']}")  # the search finds tracks by their words: only a record that lists this
+        if rel and any(t.get("type") in (None, "track") and same_title(t["title"], title) for t in d.cond_release(rel)["tracklist"]):  # very one counts (the compilations stand otherwise)
+            kept.append((key, rs))
+    return kept
+
+
 LATER_RECORD_YEARS = 2  # another record of a song this many years after its first can be where a cut of it came out (Future Breeze's album Why?, two years after
 # the single, has Read My Lips at 5:57); later ones are best-ofs and remasters (Planet Fuse's Best Of of 2020, Ray & G.O.D.'s remastered single of 2025)
 LIVE = re.compile(r"\blive\b", re.I)
@@ -841,10 +858,12 @@ def main_title(rel):
     return c["title"] if c.get("title") and not any(x in described for x in SPECIAL) and songs(c) == songs(rel) else rel["title"]
 
 
-def listed_length(rel, pressings, title):
-    """The track's length as the record's master or another of its pressings lists it, for a release that lists none. "" if none of them does."""
+def listed_length(rel, pressings, title, also=()):
+    """The track's length as the record's master or another of its pressings lists it, for a release that lists none. "" if none of them does.
+    also: other releases to read last, the compilations credited to the name a file gives as the artist when that's the record's label (on_the_label)."""
     where = [f"/masters/{rel['master_id']}"] if rel.get("master_id") else []
     where += [f"/releases/{r['id']}" for r in pressings if r["id"] != rel["id"]][:2]
+    where += [f"/releases/{r['id']}" for r in also][:2]
     for path in where:
         for t in (d.get(path) or {}).get("tracklist") or []:
             if plain(t.get("title")) == plain(title) and secs(t.get("duration")):
@@ -883,7 +902,10 @@ def resolve(it, history, library_keys):
         if r.get("master_id") in groups and result_artist(r) != "Various":
             groups[r["master_id"]].append(r)
     ordered = theirs_first(records_in_order(groups, st), it.get("artist"), st)
-    most = 3
+    most, labelled = 3, set()
+    if not ordered and comp and sa:  # under that name only on compilations: it may be a label's, and the song's own record one of the label's (on_the_label)
+        ordered = on_the_label(sa, st, comp)
+        labelled = {k for k, _ in ordered}  # (who made it is whoever the record credits: the file names the label)
     if not ordered and comp:  # records of several artists: an EP or single of theirs first, where a song first comes out (DJ Mellow-D's Move Your Feet is on the EDM Allstars EP), then compilations
         own = {}
         for r in comp:
@@ -910,7 +932,7 @@ def resolve(it, history, library_keys):
                 if not same_title(t["title"], st):
                     continue
                 arts = t["artists"] or c["artists"]
-                if sa and not artist_ok(sa, artists_text(arts)) and not artist_ok(it.get("artist", sa), artists_text(arts)):
+                if sa and mkey not in labelled and not artist_ok(sa, artists_text(arts)) and not artist_ok(it.get("artist", sa), artists_text(arts)):
                     continue
                 matches.append(t)
             if matches:
@@ -992,6 +1014,7 @@ def resolve(it, history, library_keys):
             chosen_group, track = other
             mkey, rs, rel, versions = chosen_group
             how = f"length matches {track['title']} on another record ({rel['title']})"
+    label = sa if mkey in labelled else ""  # the name the file gives as the artist is the record's label
     as_found = track
     first = first_pressing(rel, track) if track else None
     if first:  # found on a reissue or a promo: the record is its first pressing
@@ -1051,8 +1074,11 @@ def resolve(it, history, library_keys):
     out["how"] = how
     if first and as_found["title"] != track["title"]:
         out["notes"].append(f"named as on its first pressing ({year}), not \"{as_found['title']}\"")
-    if track and not secs(track["dur"]):
-        track = dict(track, dur=listed_length(rel, rs, track["title"]))  # a vinyl often lists no lengths and its CD does: without one, a 90-second clip passed for the song
+    if label:
+        out["label_artist"] = label
+        out["notes"].append(f"your file names its label, {label}, as the artist")
+    if track and not secs(track["dur"]):  # a vinyl often lists no lengths and its CD does: without one, a 90-second clip passed for the song
+        track = dict(track, dur=listed_length(rel, rs, track["title"], also=comp if label else ()))
     if track and secs(track["dur"]):
         diff = round(it["secs"] - secs(track["dur"]))
         out["dur_diff"] = diff

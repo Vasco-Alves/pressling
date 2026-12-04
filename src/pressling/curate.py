@@ -179,8 +179,8 @@ def judge(item, found):
     if found["status"] != "ready":
         return _reasons(found)
     how, gap, title = found.get("how") or "", found.get("dur_diff"), found.get("title") or ""
-    if not same_artist(item.get("artist"), found.get("artist")) and not same_artist(item.get("artist"), found.get("artist_names")):  # (as printed, or by their names: "3 Drives On A Vinyl" is Three Drives)
-        return f'The closest record is by {found.get("artist")}, not the artist your file names.'
+    if not any(same_artist(item.get("artist"), found.get(k)) for k in ("artist", "artist_names", "label_artist")):  # (as printed, or by their names: "3 Drives On A Vinyl" is Three Drives;
+        return f'The closest record is by {found.get("artist")}, not the artist your file names.'  # or the record's label, the name your file gives: resolve.on_the_label)
     if item.get("year_left_out") and abs(int(found.get("year") or 0) - item["year_left_out"]) > 1:  # found only without the year at the end of its name: "Stella 1999" as the "Stella" of 1992
         return f'Your file\'s name ends in {item["year_left_out"]} and the record is from {found.get("year")}, so it could be a later version of the song.'
     noted, pressed = _year_in(item.get("year_hint")), _year_in(found.get("year"))
