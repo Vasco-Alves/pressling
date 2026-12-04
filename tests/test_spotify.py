@@ -46,7 +46,8 @@ class FakeSpotify:
         if isinstance(t, str):
             t = dict(name=t.split(" - ")[1], artists=[t.split(" - ")[0]])
         local = t.get("local", True)
-        return {self.shape: dict(name=t["name"], artists=[dict(name=a) for a in t["artists"]], album=dict(name=t.get("album", "")), duration_ms=t.get("secs", 0) * 1000, is_local=local, uri=t.get("uri")), "is_local": local}
+        artists = [dict(name=a, **({"id": i} if i else {})) for a, i in zip(t["artists"], t.get("artist_ids") or [None] * len(t["artists"]))]
+        return {self.shape: dict(name=t["name"], artists=artists, album=dict(name=t.get("album", "")), duration_ms=t.get("secs", 0) * 1000, is_local=local, uri=t.get("uri")), "is_local": local}
 
     def __call__(self, url, headers=None, data=None, method=None):
         self.calls.append(url)
@@ -574,6 +575,25 @@ class ToRemove(Checking):
         fake.calls.clear()
         self.run_check(fake)
         self.assertTrue([url for url in fake.calls if "/items?" in url], "read again: Bring to local goes by track ids")
+        fake.calls.clear()
+        self.run_check(fake)
+        self.assertFalse([url for url in fake.calls if "/items?" in url], "and after that, not while it doesn't change")
+
+    def test_each_entry_keeps_its_artists_ids_and_a_playlist_kept_without_them_is_read_once_more(self):
+        fake = FakeSpotify({RAVE: [dict(name="X", artists=["Gone", "Guest"], artist_ids=["g" * 22, "h" * 22], uri="spotify:track:" + "x" * 22, local=False)]}, snapshots={RAVE: "v1"})
+        self.run_check(fake)
+        with open(spotify.cache_path(self.paths), encoding="utf-8") as f:
+            kept = json.load(f)
+        entry = next(iter(kept.values()))["entries"][0]
+        self.assertEqual(entry["artist_ids"], ["g" * 22, "h" * 22], "an artist's page links their Spotify page by these")
+        for playlist in kept.values():
+            for e in playlist["entries"]:
+                del e["artist_ids"]  # how Pressling kept them before 0.1.36
+        with open(spotify.cache_path(self.paths), "w", encoding="utf-8") as f:
+            json.dump(kept, f)
+        fake.calls.clear()
+        self.run_check(fake)
+        self.assertTrue([url for url in fake.calls if "/items?" in url], "read again for the artists' ids")
         fake.calls.clear()
         self.run_check(fake)
         self.assertFalse([url for url in fake.calls if "/items?" in url], "and after that, not while it doesn't change")

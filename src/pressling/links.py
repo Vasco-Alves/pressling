@@ -214,8 +214,10 @@ def _into_downloads(paths, folder, link, key, title, channel, how, command, stop
         songs = _songs_in(scratch)
         if songs > 1:
             raise swap.Fail(f"That link brought back {songs} songs, so none were kept. Paste each song's own link.")
+        if swap.unusable(got):  # kept, it would wait in your downloads for ever
+            raise swap.Fail(swap.unusable(got))
         stem = name_for(title, channel, got, key)
-        there = next((os.path.join(folder, stem + ext) for ext in swap.AUDIO if os.path.isfile(os.path.join(folder, stem + ext))), None)
+        there = next((os.path.join(folder, stem + ext) for ext in tagwriter.KINDS if os.path.isfile(os.path.join(folder, stem + ext))), None)  # (a .webm of that name is no song Curate reads)
         if there:
             mine, this = bring._secs(there), bring._secs(got)
             if mine and this and abs(mine - this) > bring.NEAR_S:

@@ -141,6 +141,17 @@ class Fetching(unittest.TestCase):
         with open(os.path.join(self.folder, "link.txt"), encoding="utf-8") as f:
             self.assertEqual(f.read(), LINK)
 
+    def test_the_mp3_a_downloader_made_comes_before_the_file_it_fetched(self):
+        command = self.downloader("for kind in ('webm', 'mp3', 'opus'):\n    p = os.path.join(folder, 'song.' + kind)\n    open(p, 'wb').write(b'x')\n    os.utime(p, (1e9, 1e9))\n")  # the same time on each, as a downloader can leave them
+        got = swap.fetch(LINK, self.folder, "command", command)
+        self.assertEqual(os.path.basename(got), "song.mp3")
+        self.assertEqual(swap.unusable(got), "")
+
+    def test_a_kind_curate_cant_read_says_so(self):
+        self.assertIn("a WEBM file, and Curate reads only MP3, M4A and FLAC", swap.unusable("C:/x/song.webm"))
+        self.assertIn("a file of no known kind", swap.unusable("C:/x/song"))
+        self.assertEqual([swap.unusable(f"C:/x/song.{k}") for k in ("mp3", "M4A", "flac")], ["", "", ""])
+
     def test_a_downloader_that_saves_nothing_says_so(self):
         command = self.downloader("print('no luck', file=sys.stderr)\n")
         with self.assertRaises(swap.Fail) as no:

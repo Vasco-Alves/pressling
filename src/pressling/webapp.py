@@ -1295,7 +1295,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         route = self._route()
         if route not in ("/api/better/swap", "/api/settings/better", "/api/decision", "/api/played", "/api/verified", "/api/settings", "/api/settings/compare", "/api/settings/extras", "/api/settings/check", "/api/settings/pick", "/api/spotify/check", "/api/spotify/move", "/api/spotify/stream", "/api/spotify/add", "/api/spotify/send", "/api/curate", "/api/curate/stop", "/api/export/list", "/api/export/copy", "/api/export/stop", "/api/export/playlists",
                          "/api/playlists/new", "/api/playlists/add", "/api/playlists/remove", "/api/playlists/move", "/api/playlists/rename", "/api/playlists/delete", "/api/playlists/import", "/api/playlists/describe",
-                         "/api/bring/list", "/api/bring/start", "/api/bring/stop", "/api/links/start", "/api/links/stop"):
+                         "/api/bring/list", "/api/bring/start", "/api/bring/stop", "/api/links/start", "/api/links/stop", "/api/artist/links"):
             return self._reply(404, b"Not found")
         self._when_ready()
         if self.server.lan and route in PC_ONLY and not self._on_this_computer():
@@ -1376,6 +1376,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if route.startswith("/api/playlists"):
             from . import own_playlists
             answer = own_playlists.handle(self.server.collection, route, body)
+            return self._json(answer, 400 if answer.get("error") else 200)
+        if route == "/api/artist/links":  # where an artist is on other sites, for the top of their page
+            from . import artist_sites
+            answer = artist_sites.find(self.server.collection, body)
             return self._json(answer, 400 if answer.get("error") else 200)
         if route.startswith("/api/links/"):
             from . import links

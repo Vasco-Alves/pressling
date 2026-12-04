@@ -20,7 +20,7 @@ def song(id_="a", artist="A", title="One", secs=300, area="library", **extra):
 
 
 def entry(name="One", artists=("A",), secs=300, local=True, **extra):
-    return {**dict(name=name, artists=list(artists), album="", secs=secs, local=local, uri="x"), **extra}
+    return {**dict(name=name, artists=list(artists), album="", secs=secs, local=local, uri="x", artist_ids=["" for _ in artists]), **extra}
 
 
 class WhatCanPlay(unittest.TestCase):

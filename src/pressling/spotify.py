@@ -462,7 +462,8 @@ class Client:
             for entry in page.get("items") or []:
                 track = (entry or {}).get("item") or (entry or {}).get("track") or {}
                 found.append(dict(artists=[(a or {}).get("name") or "" for a in track.get("artists") or []], album=(track.get("album") or {}).get("name") or "", name=track.get("name") or "",
-                                  secs=round((track.get("duration_ms") or 0) / 1000), local=bool((entry or {}).get("is_local") or track.get("is_local")), uri=track.get("uri")))
+                                  secs=round((track.get("duration_ms") or 0) / 1000), local=bool((entry or {}).get("is_local") or track.get("is_local")), uri=track.get("uri"),
+                                  artist_ids=[str((a or {}).get("id") or "") for a in track.get("artists") or []]))  # (an artist's page links their Spotify page by these)
             url = page.get("next")
         return found
 
@@ -621,7 +622,7 @@ def check(client, collection):
         for name in sorted(mine, key=lambda n: n not in wanted):  # the ones you're adding to first, in case Spotify stops us partway
             info, known = mine[name], cache.get(mine[name]["id"])
             if isinstance(known, dict) and info["snapshot"] and known.get("snapshot") == info["snapshot"] and isinstance(known.get("entries"), list) \
-                    and all("uri" in e for e in known["entries"] if isinstance(e, dict)):  # (one kept by an older Pressling has no track ids: it's read once more)
+                    and all("uri" in e and "artist_ids" in e for e in known["entries"] if isinstance(e, dict)):  # (one kept by an older Pressling has no track or artist ids: it's read once more)
                 read[name] = known["entries"]  # unchanged since last time: no need to ask
                 known["name"] = name  # it may have been renamed, which isn't a change to what's in it
             else:

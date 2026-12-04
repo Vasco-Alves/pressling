@@ -78,7 +78,15 @@ def fetch(url, folder, how, command, stopping=None, timeout=FETCH_TIMEOUT_S):
     if not found:
         said = " ".join((err or "").split())[-240:]
         raise Fail("The download finished, but no song came back." + (f" It said: {said}" if said else ""))
-    return max(found, key=os.path.getmtime)
+    usable = [p for p in found if os.path.splitext(p)[1].lower() in tagwriter.KINDS]  # a downloader can leave the file it fetched (a .webm, say) beside the MP3 it made of it, both with the same time
+    return max(usable or found, key=os.path.getmtime)
+
+
+def unusable(path):
+    """Why a fetched song can't be kept in your downloads for Curate, or "": Curate reads MP3, M4A and FLAC files, the kinds the library holds."""
+    kind = os.path.splitext(path)[1].lower()
+    return "" if kind in tagwriter.KINDS else (f"The downloader gave back {f'a {kind[1:].upper()} file' if kind else 'a file of no known kind'}, and Curate reads only MP3, M4A and FLAC, "
+                                                "so it wasn't kept. Set your downloader to make MP3s (Settings, under Better copies).")
 
 
 def swap_in(paths, song_path, new_audio, url="", why=""):

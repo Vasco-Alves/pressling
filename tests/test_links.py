@@ -159,6 +159,22 @@ class Getting(Base):
         self.assertIn("brought back 3 songs, so none were kept", result["each"][0]["said"])
         self.assertEqual(self.downloads(), [])
 
+    def test_a_song_that_comes_back_in_a_kind_curate_cant_read_isnt_kept(self):
+        def webm(url, folder, how, command, stopping=None):
+            return write_mp3(os.path.join(folder, "abcdefghij0.webm"), frames=40)
+
+        result = self.get(SONG_A, fetch=webm)
+        self.assertEqual(result["each"][0]["state"], "failed")
+        self.assertIn("a WEBM file, and Curate reads only MP3, M4A and FLAC", result["each"][0]["said"])
+        self.assertEqual(self.downloads(), [])
+
+    def test_a_webm_of_that_name_in_your_downloads_isnt_the_song(self):
+        write_mp3(os.path.join(self.inbox, "Kai Tracid - Life Is Too Short.webm"), title="", artist="")
+        with mock.patch.object(bring, "_secs", return_value=461.0):
+            result = self.get(SONG_A)
+        self.assertEqual(self.states(result), [("Kai Tracid - Life Is Too Short", "got")])
+        self.assertEqual(self.downloads(), ["Kai Tracid - Life Is Too Short.mp3", "Kai Tracid - Life Is Too Short.webm"])
+
     def test_the_file_a_downloader_fetched_beside_the_one_it_made_is_the_same_song(self):
         def converted(url, folder, how, command, stopping=None):
             write_mp3(os.path.join(folder, "abcdefghij0.webm"), frames=40)

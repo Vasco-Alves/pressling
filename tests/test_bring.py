@@ -24,7 +24,7 @@ RAVE = "💊 Rave Master Mix 💊"
 
 def entry(name, artists, secs, uri="spotify:track:abcdefghij0", local=False, album=""):
     """One playlist entry, the way Check Spotify keeps it."""
-    return dict(artists=list(artists), album=album, name=name, secs=secs, local=local, uri=uri)
+    return dict(artists=list(artists), album=album, name=name, secs=secs, local=local, uri=uri, artist_ids=["" for _ in artists])
 
 
 def official(title, *artists):
@@ -269,6 +269,25 @@ class Bringing(WithPlaylists):
         with open(mine, "rb") as f:
             self.assertEqual(f.read(), before)
         self.assertEqual(self.fetched, [])
+
+    def test_a_song_that_comes_back_in_a_kind_curate_cant_read_isnt_kept_and_is_fetched_again_next_time(self):
+        def webm(url, folder, how, command, stopping=None):
+            self.fetched.append(url)
+            return write_mp3(os.path.join(folder, f"{url[-11:]}.webm"), frames=40, title="", artist="", album="", genre="")
+
+        self.assertEqual(self.bring(fetch=webm)["failed"], ["Kai Tracid - Life Is Too Short"])
+        self.assertEqual(self.downloads(), [], "nothing left in your downloads that Curate would pass over")
+        kept = self.record()["abcdefghij0"]
+        self.assertIn("a WEBM file, and Curate reads only MP3, M4A and FLAC", kept["why"])
+        self.assertFalse(bring.settled(kept))
+        self.assertEqual(self.bring()["brought"], ["Kai Tracid - Life Is Too Short"])
+
+    def test_a_webm_of_that_name_in_your_downloads_isnt_the_song(self):
+        write_mp3(os.path.join(self.inbox, "Kai Tracid - Life Is Too Short.webm"), title="", artist="")  # (left there by an older Pressling)
+        self.assertEqual(self.bring()["brought"], ["Kai Tracid - Life Is Too Short"])
+        self.assertEqual(len(self.fetched), 1)
+        self.assertEqual(self.downloads(), ["Kai Tracid - Life Is Too Short.mp3", "Kai Tracid - Life Is Too Short.webm"])
+        self.assertEqual(self.record()["abcdefghij0"]["file"], os.path.join(self.inbox, "Kai Tracid - Life Is Too Short.mp3"))
 
     def test_with_no_official_upload_nothing_is_fetched_and_it_is_looked_for_again_after_a_month(self):
         result = self.bring(find=lambda song: (None, "YouTube has no official upload of it."))

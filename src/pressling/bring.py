@@ -590,7 +590,7 @@ def _into_downloads(paths, folder, song, url, how, command, stopping, fetch):
     """The song fetched into your downloads folder under its name. Returns where it is. A song of that name and length there already is taken to be it, and isn't
     fetched; one of that name and another length is another song, and nothing is fetched over it."""
     stem = file_name(song)
-    there = next((os.path.join(folder, stem + ext) for ext in swap.AUDIO if os.path.isfile(os.path.join(folder, stem + ext))), None)
+    there = next((os.path.join(folder, stem + ext) for ext in tagwriter.KINDS if os.path.isfile(os.path.join(folder, stem + ext))), None)  # (a .webm of that name is no song Curate reads)
     if there:
         secs = _secs(there)
         if secs and abs(secs - song["secs"]) > NEAR_S:
@@ -598,6 +598,8 @@ def _into_downloads(paths, folder, song, url, how, command, stopping, fetch):
         return there
     with samerec.scratch(os.path.join(paths["work"], "brought")) as scratch:
         got = fetch(url, scratch, how, command, stopping)
+        if swap.unusable(got):  # kept, it would wait in your downloads for ever: as a failed one, it's fetched again next time
+            raise swap.Fail(swap.unusable(got))
         dest = os.path.join(folder, stem + os.path.splitext(got)[1].lower())
         part = os.path.join(folder, f"{TEMP_PREFIX}{hashlib.sha1(song['id'].encode('utf-8')).hexdigest()[:16]}{TEMP_SUFFIX}")
         try:

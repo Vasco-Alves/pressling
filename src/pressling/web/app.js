@@ -1053,7 +1053,7 @@ function labelHead(name, songs) {
 }
 function artistHead(name, songs) {
   const records = new Set(songs.map((s) => fold(s.album).trim()).filter(Boolean)).size, plays = sum(songs.map((s) => s.plays));
-  return shelfHead({ name, by: namesIn(songs, "genre", 3), songs, links: [el("a", { class: "btn small all-songs", href: "#/songs" }, icon("music", 14), "All songs")],
+  return shelfHead({ name, by: namesIn(songs, "genre", 3), songs, links: [el("a", { class: "btn small all-songs", href: "#/songs" }, icon("music", 14), "All songs")], below: findThemOn(name, songs),
     facts: [["You have", `${plural(songs.length, "song")} · ${longTime(sum(songs.map((s) => s.secs)))}`], ["Records", records ? String(records) : ""], ["Years", yearSpan(yearsOf(songs))], ["Labels", namesIn(songs, "label", 4)], ["Played", plays ? plural(plays, "time") : ""]] });
 }
 function playlistHead(name, songs) {
@@ -2477,7 +2477,26 @@ function findItOn(s) { // where else this very song is: a link only when Pressli
   if (track) put("Spotify", `https://open.spotify.com/track/${track}`, "spotify");
   return out;
 }
-const findLine = (s) => { const links = findItOn(s); return links.length ? el("div", { class: "find-on" }, el("span", { class: "find-on-label" }, "Find it on"), links.map((l) => el("a", { class: "find-on-link", href: l.href, target: "_blank", rel: "noreferrer noopener" }, icon(l.icon, 14), l.label))) : null; };
+const findLinks = (label, links, row = el("div")) => { // "Find it on" and its links, quiet ones, not buttons (row: a place on the page already, to fill)
+  row.className = "find-on";
+  row.replaceChildren(el("span", { class: "find-on-label" }, label), ...links.map((l) => el("a", { class: "find-on-link", href: l.href, target: "_blank", rel: "noreferrer noopener", title: l.why || null }, icon(ICONS[l.icon] ? l.icon : "link", 14), l.label)));
+  return row;
+};
+const findLine = (s) => { const links = findItOn(s); return links.length ? findLinks("Find it on", links) : null; };
+const elsewhere = new Map(); // artist name → where else they are, as the app worked it out (artist_sites.py): asked for once a visit
+function findThemOn(name, songs) { // under an artist's name: their Discogs page, their own sites as Discogs lists them, their Spotify page. Only that very artist, so it comes once the app has read their records
+  const row = el("div");
+  let asked = elsewhere.get(name);
+  if (!asked) {
+    asked = post("/api/artist/links", { name, ids: songs.slice(0, 400).map((s) => s.id) }).then((r) => {
+      if (r.error) elsewhere.delete(name); // asked again next time
+      return (r.links || []).filter((l) => l && /^https?:\/\//i.test(l.href || "") && l.label);
+    });
+    elsewhere.set(name, asked);
+  }
+  asked.then((links) => { if (links.length) findLinks("Find them on", links, row); });
+  return row;
+}
 function shopLink(s) { // the record's own listings when Discogs knows it, otherwise a search that can find it
   const m = /discogs\.com\/(release|master)\/(\d+)/.exec(s.link || "");
   if (m) return { href: m[1] === "release" ? `https://www.discogs.com/sell/release/${m[2]}` : `https://www.discogs.com/sell/list?master_id=${m[2]}&format=Vinyl`, label: "Buy on Discogs", icon: "bag" };
