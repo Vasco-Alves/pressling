@@ -1200,11 +1200,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     collection = self.server.collection
             if not collection:
                 return self._json(dict(setup=folders.state()))
-            from . import curate, export, links  # here because curate needs this module loaded first
+            from . import bring, curate, export, links  # here because curate needs this module loaded first
             snap = collection.snapshot()
             snap["meta"]["curate"] = curate.status(self.server)
             snap["meta"]["export"] = export.status(self.server)
             snap["meta"]["links"] = links.status(self.server)
+            snap["meta"]["bring"] = bring.status(self.server)
+            folder = bring.downloads_folder(collection.paths)  # where songs you get are fetched to, by name
+            snap["meta"]["downloads"] = os.path.basename(os.path.normpath(folder)) if folder else ""
             return self._json(snap)
         collection = self.server.collection
         if route == "/api/export":
@@ -1226,6 +1229,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if route == "/api/links":
             from . import links
             return self._json(links.status(self.server))
+        if route == "/api/fetched":
+            from . import links
+            return self._json(links.lately(collection) if collection else dict(songs=[], total=0))
         if route == "/api/bring":
             from . import bring
             only_the_run = "job" in urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)  # what the page asks while one runs: no need to read your playlists each time

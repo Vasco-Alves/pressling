@@ -128,7 +128,7 @@ function hideExtras(d) { // what an extra that's off would show isn't handed to 
   }
 }
 function paintExtras() { // the menu shows the Curator's pages only while it's on
-  for (const page of ["check", "progress"]) { const n = $(`.nav[data-page="${page}"]`); if (n) n.hidden = !extra("curator"); }
+  for (const page of ["check", "get", "progress"]) { const n = $(`.nav[data-page="${page}"]`); if (n) n.hidden = !extra("curator"); }
 }
 
 async function load() {
@@ -180,8 +180,9 @@ function paintRailLists() { // the space under the menu: Favourites first, then 
 }
 const playlistChores = () => !extra("spotify") ? 0 : [...waitingToAdd(), ...waitingToTakeOut()].reduce((n, [, d]) => n + lines(d.note).length, 0) + sum(((S.meta.spotify || {}).to_remove || []).map((r) => r.count));
 function badge() { // the menu's counts are things waiting for you (style.css draws them as badges), and say what they count when pointed at
-  const c = $("#check-count"), a = $("#add-count"), n = needsYou(), m = playlistChores();
+  const c = $("#check-count"), g = $("#get-count"), a = $("#add-count"), n = needsYou(), f = freshSongs(), m = playlistChores();
   if (c) { c.textContent = n || ""; c.title = n ? `${plural(n, "song")} waiting for you` : ""; }
+  if (g) { g.textContent = f || ""; g.title = f ? `${plural(f, "new song")} in your downloads, for Curate` : ""; }
   if (a) { a.textContent = m || ""; a.title = m ? `${plural(m, "song")} to drag in or take out on Spotify` : ""; }
 }
 const lines = (text) => (text || "").split("\n").filter(Boolean);
@@ -1058,7 +1059,7 @@ function artistHead(name, songs) {
 }
 function playlistHead(name, songs) {
   const saved = (S.meta.my_playlists || []).find((p) => p.name === name), total = saved ? saved.total : songs.length, away = total - saved.ids.length;
-  const bring = away && (S.meta.spotify || {}).ready ? el("a", { class: "btn small", href: `#/add?${q2({ tab: "bring", list: name })}`, title: "Fetch the songs you only have on Spotify, from their official uploads" }, icon("import", 14), "Bring to local") : null;
+  const bring = away && (S.meta.spotify || {}).ready && extra("curator") ? el("a", { class: "btn small", href: `#/get?${q2({ list: name })}`, title: "Fetch the songs you only have on Spotify, from their official uploads" }, icon("import", 14), "Bring to local") : null;
   return shelfHead({ name, by: plural(new Set(songs.flatMap(artistsOf)).size, "artist"), songs, links: [bring],
     facts: [["You have", `${away ? `${fmt(songs.length)} of ${fmt(total)} songs` : plural(songs.length, "song")} · ${longTime(sum(songs.map((s) => s.secs)))}`], ["Only on Spotify", away ? plural(away, "song") : ""], ["Genres", namesIn(songs, "genre", 4)], ["Years", yearSpan(yearsOf(songs))]] });
 }
@@ -1414,13 +1415,12 @@ function pageCheck(params) {
     el("div", { class: "page-head" }, el("h1", {}, "To check"), counter),
     el("div", { class: "meter" }, meterFill),
     curateBar(false, true),
-    linksBar(),
     el("div", { class: "pills" }, pill("needs", "Needs you", (it) => NEEDS.has(it.c.kind)), ORDER.map((k) => pill(k, KINDS[k].label, (it) => it.c.kind === k))),
     el("div", { class: "check-tools" },
       list.length ? el("button", { class: "btn small", type: "button", onclick: () => { S.listen = true; const q = queue(); if (q.length) playQueue(q, 0, "To check"); } }, icon("play", 14), "Listen through these") : null,
       queue().length ? el("a", { class: "btn small", href: `#/check?${q2({ kind: kind === "needs" ? "" : kind, quick: "1" })}`, title: "One song at a time, answered from the keyboard" }, icon("ears", 14), "Quick mode") : null,
       el("label", {}, el("input", { type: "checkbox", checked: showDone, onchange: (e) => { location.hash = link(kind, e.target.checked); } }), "Show what's decided"),
-      el("button", { class: "btn small links-go", type: "button", onclick: askLinks }, icon("import", 14), "Get songs from links")),
+      el("a", { class: "btn small links-go", href: "#/get", title: "Fetch songs from links, or bring the ones you only have on Spotify" }, icon("import", 14), "Get songs")),
     list.length ? box : el("p", { class: "empty" }, Packs.words().empty.check), holder,
     el("p", { class: "hintbar" }, "Your answers are saved as you go. Nothing in your music changes until you press Curate at the top of this page, or ask your AI app to apply them.")));
   paintMeter();
@@ -1744,11 +1744,10 @@ function playlistImporter() { // only the text of the file goes to the app, whic
   return { input, button, said };
 }
 function pageAdd(params) {
-  const shelves = playlistItems(), chores = playlistChores(), sp = S.meta.spotify || {}, tabbed = sp.ready || chores, tab = params.get("tab") || "", listening = !tabbed || !["todo", "bring"].includes(tab);
+  const shelves = playlistItems(), chores = playlistChores(), sp = S.meta.spotify || {}, tabbed = sp.ready || chores, tab = params.get("tab") || "", listening = !tabbed || tab !== "todo";
   const tabs = tabbed ? el("div", { class: "pills" },
     el("a", { class: `pill${listening ? " on" : ""}`, href: "#/add" }, "Playlists", el("b", {}, fmt(shelves.length))),
-    el("a", { class: `pill${tab === "todo" ? " on" : ""}`, href: "#/add?tab=todo", title: "What's left for you to do by hand in Spotify" }, "Spotify to-do", chores ? el("b", {}, fmt(chores)) : null),
-    sp.ready ? el("a", { class: `pill${tab === "bring" ? " on" : ""}`, href: "#/add?tab=bring", title: "Fetch the songs you only have on Spotify, from their official uploads" }, "Bring to local") : null) : null;
+    el("a", { class: `pill${tab === "todo" ? " on" : ""}`, href: "#/add?tab=todo", title: "What's left for you to do by hand in Spotify" }, "Spotify to-do", chores ? el("b", {}, fmt(chores)) : null)) : null;
   const groups = new Map();
   for (const [key, d] of waitingToAdd()) {
     const file = key.slice(key.indexOf(":") + 1), s = S.lib.find((x) => x.key === file);
@@ -1784,7 +1783,6 @@ function pageAdd(params) {
     const r = await post("/api/spotify/check", {});
     if (await safeLoad()) { route(); toast(r.message || r.error || "Checked."); }
   } }, icon("refresh", 14), checking) : null;
-  if (tabbed && tab === "bring") return pageBring(params, tabs, el("div", { class: "page-head add-page-head" }, el("h1", {}, "Playlists"), checker ? el("div", { class: "add-check" }, said, checker) : null));
   if (listening) {
     const filled = shelves.filter((x) => x.songs.length).length, saver = playlistSaver(filled), importer = playlistImporter();
     return pageShelf(params, { page: "add", title: "Playlists", items: () => shelves, groups: [["Local playlists", (x) => x.own, "None yet. Press New playlist, or Import one from another player."], ["Spotify playlists", (x) => !x.own, sp.ready ? "None yet. Press Check Spotify to see yours here." : "",
@@ -1829,35 +1827,130 @@ function pageAdd(params) {
     ] : null));
 }
 
-/* ---------- bring to local: the songs you only have on Spotify, fetched from their official uploads ---------- */
+/* ---------- get songs: what brings songs into your downloads folder for Curate, the links you paste and the songs you only have on Spotify, and what became of them ---------- */
 const BRING_EACH_S = 25; // about how long one song takes: looking for its upload, then your downloader
-let bringTimer = null, bringShown = null; // the run being watched, and its card on the page while that shows
+let bringTimer = null, bringHidden = "", linksDraft = ""; // the run being watched; the last run's words, once you've hidden them; links pasted and not sent yet
 const bringHead = (j) => `Bringing ${fmt(Math.min(j.done + 1, j.total))} of ${fmt(j.total)} from ${j.playlist}`;
-async function pageBring(params, tabs, head) {
-  const body = el("div", {}, el("p", { class: "empty" }, "Looking at your playlists…"));
-  view.replaceChildren(el("div", {}, head, tabs, body));
+const isFresh = (s) => s.area === "inbox" && !s.done && !s.looked && !S.decisions[`waiting:${s.key}`]; // in your downloads, and Curate hasn't looked at it yet
+function dayWords(day) { // a day the app noted (2026-12-04), in words: "today", "3 days ago", and past a month the date
+  const then = new Date(`${day}T00:00`), now = new Date();
+  if (!day || isNaN(then)) return "";
+  const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - then) / 86400000);
+  return days <= 0 ? "today" : days === 1 ? "yesterday" : days < 31 ? `${days} days ago` : then.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+}
+function pageGet(params) {
+  const ready = Boolean(S.meta.fetch), folder = S.meta.downloads || "your downloads folder", sp = S.meta.spotify || {};
+  const part = (title) => el("div", { class: "add-head add-part" }, el("h2", {}, title));
+  view.replaceChildren(el("div", { class: "get-page" },
+    el("div", { class: "page-head" }, el("h1", {}, "Get songs"), S.meta.downloads ? el("span", { class: "sub" }, `Into ${S.meta.downloads}`) : null),
+    el("p", { class: "lead add-help" }, "Songs come in through your downloads folder: fetch them from links, or bring the ones you only have on Spotify. Then press Curate. What it can check goes into your library, and the rest waits for you on To check."),
+    ready ? null : el("section", { class: "card get-setup" }, el("h2", {}, "First, choose how Pressling fetches songs"),
+      el("p", { class: "note" }, "It fetches them with your own downloader, the one you choose in Settings, under Better copies. Until then nothing can be fetched."),
+      el("div", { class: "actions" }, el("a", { class: "btn small", href: "#/settings" }, icon("sliders", 14), "Settings"))),
+    curateBar(true),
+    linksBar(),
+    bringBar(),
+    part("From links"),
+    linksForm(ready, folder),
+    extra("spotify") ? [part("From your Spotify playlists"), bringPart(params, sp, folder)] : null,
+    part("In your downloads folder"),
+    downloadsPart(folder),
+    part("Fetched lately"),
+    latelyPart()));
+}
+function linksForm(ready, folder) {
+  const running = Boolean((S.meta.links || {}).running), said = el("p", { class: "modal-said", role: "alert" }), busy = "Songs are being fetched from links now. Paste more once that's done.";
+  const hint = el("p", { class: "note" }, running ? busy : "One song per link: a link from inside a playlist or a YouTube Mix gets only the song it points at, and a whole playlist or channel isn't fetched.");
+  const text = el("textarea", { class: "links-text", rows: 5, spellcheck: "false", autocomplete: "off", placeholder: "Paste links here, one per line", "aria-label": "Links to songs", oninput: () => { linksDraft = text.value; } });
+  text.value = linksDraft; // (a page drawn again when a run ends keeps what you were pasting)
+  const go = el("button", { class: "btn primary small", type: "button", disabled: !ready || running, onclick: async () => {
+    if (!text.value.trim()) return text.focus();
+    go.disabled = true;
+    go.textContent = "Starting…";
+    said.textContent = "";
+    const r = await post("/api/links/start", { text: text.value });
+    go.textContent = "Get them";
+    if (r.error) { go.disabled = false; said.textContent = r.error; return; }
+    text.value = linksDraft = "";
+    hint.textContent = busy; // (the button stays off until it's done)
+    linksHidden = "";
+    S.meta.links = { running: true, stopping: false, done: 0, total: r.total, name: "", failed: "", said: "", each: [] };
+    repaintLinks(); // its bar, at the top of the page
+    watchLinks();
+    const bar = $("#links-bar");
+    if (bar) bar.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  } }, "Get them");
+  text.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) go.click(); });
+  return el("section", { class: "card get-links" },
+    el("p", { class: "note" }, `Links to songs on YouTube, SoundCloud or any site your downloader can fetch from. They're fetched into ${folder} one at a time, about half a minute each.`),
+    text,
+    el("div", { class: "get-go" }, hint, go),
+    said);
+}
+const bringBars = new WeakMap(); // the bar of the run in each box, for as long as the run lasts
+function paintBring(box) {
+  const j = S.meta.bring || {};
+  if (j.running) {
+    let bar = bringBars.get(box);
+    if (!bar) { bar = runBar("/api/bring/stop"); bringBars.set(box, bar); box.replaceChildren(...bar.nodes); }
+    box.hidden = false;
+    bar.show(bringHead(j), j.name || "Starting…", j.total ? j.done / j.total : 0, j.stopping);
+    watchBring();
+    return;
+  }
+  bringBars.delete(box);
+  const said = j.failed || j.said || "";
+  box.hidden = !said || said === bringHidden;
+  if (box.hidden) { box.replaceChildren(); return; }
+  box.replaceChildren(el("div", { class: "curate-head" },
+    el("div", { class: "grow" }, el("h2", {}, j.playlist ? `Brought from ${j.playlist}` : "Bring to local"), el("div", { class: "note" }, said)),
+    el("button", { class: "linkish", type: "button", onclick: () => { bringHidden = said; paintBring(box); } }, "Hide")));
+}
+function bringBar() {
+  if (!S.meta.bring) return null;
+  const box = el("div", { class: "card curate-bar bring-bar", id: "bring-bar" });
+  paintBring(box);
+  return box;
+}
+function repaintBring() { const box = $("#bring-bar"); if (box) paintBring(box); }
+function watchBring() {
+  if (bringTimer) return;
+  let missed = 0;
+  const tick = async () => {
+    const j = await fetch("/api/bring?job=1", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (!j) { bringTimer = ++missed < 20 ? setTimeout(tick, 3000) : null; return; } // no answer: it asks again for a minute before it takes the app to be gone
+    missed = 0;
+    S.meta.bring = j;
+    repaintBring();
+    if (j.running) { bringTimer = setTimeout(tick, 1500); return; }
+    bringTimer = null;
+    toast(j.failed || j.said || "Done.");
+    if (await safeLoad()) route(); // the songs brought are new downloads, for Curate
+  };
+  bringTimer = setTimeout(tick, 800);
+}
+function bringPart(params, sp, folder) {
+  const body = el("div", { class: "get-bring" });
+  if (!sp.ready) {
+    body.append(el("p", { class: "note" }, "Spotify isn't set up, so Pressling doesn't know what's in your playlists. ", el("a", { href: "#/settings" }, "Settings"), ", under Extras, says what it needs."));
+    return body;
+  }
+  body.append(el("p", { class: "note" }, "Looking at your playlists…"));
+  fillBring(body, params.get("list") || "", folder);
+  return body;
+}
+async function fillBring(body, open, folder) {
   const o = await fetch("/api/bring", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   if (!view.contains(body)) return; // you went to another page meanwhile
-  if (!o) return body.replaceChildren(el("p", { class: "empty" }, "Couldn't reach the app. Is it still running?"));
-  const folder = o.folder || "your downloads folder", job = o.job || {}, open = params.get("list") || "";
-  const parts = [el("p", { class: "lead add-help" }, `The songs in your Spotify playlists that you don't have as files. Bring to local looks for each one's official upload on YouTube, the copy made from the same release Spotify streams, and fetches it with your downloader into ${folder}. Then press Curate: what it can check goes into your library, and the rest waits for you on To check. Nothing changes on Spotify.`)];
-  if (!o.ready) parts.push(el("p", { class: "note bring-setup" }, "First choose how Pressling fetches songs: ", el("a", { href: "#/settings" }, "Settings"), ", under Better copies."));
-  bringShown = null;
-  if (job.running) {
-    const bar = runBar("/api/bring/stop"), card = el("div", { class: "card curate-bar bring-job" }, ...bar.nodes);
-    bar.show(bringHead(job), job.name || "Starting…", job.total ? job.done / job.total : 0, job.stopping);
-    bringShown = { bar, card };
-    parts.push(card);
-    watchBring();
-  } else if (job.said || job.failed) {
-    parts.push(el("p", { class: "note curate-said" }, job.failed || job.said, /^Brought [1-9]/.test(job.said || "") ? [" ", el("a", { href: "#/check" }, "Go to Curate")] : null));
-  }
+  if (!o) return body.replaceChildren(el("p", { class: "note" }, "Couldn't reach the app. Is it still running?"));
+  const parts = [el("p", { class: "note add-help" }, "The songs in your playlists that you don't have as files, fetched from their official uploads on YouTube: the copies made from the same release Spotify streams. A song with no official upload is left for you, with the reason. Nothing changes on Spotify.")];
   if (!o.playlists) {
-    parts.push(el("p", { class: "empty" }, "Press Check Spotify, at the top of this page, so Pressling knows what's in your playlists."));
+    parts.push(el("p", { class: "empty" }, "Press Check Spotify, on the Playlists page, so Pressling knows what's in your playlists."),
+      el("div", { class: "actions" }, el("a", { class: "btn small", href: "#/add" }, icon("listadd", 14), "Playlists")));
     return body.replaceChildren(...parts);
   }
-  const some = o.playlists.filter((p) => p.left || p.brought || p.none), all = o.playlists.filter((p) => !(p.left || p.brought || p.none));
-  parts.push(some.length ? el("div", { class: "stack" }, some.map((p) => bringCard(p, o.ready && !job.running, folder, fold(p.name) === fold(open))))
+  const can = o.ready && !(o.job || {}).running, some = o.playlists.filter((p) => p.left || p.brought || p.none), all = o.playlists.filter((p) => !(p.left || p.brought || p.none));
+  parts.push(some.length ? el("div", { class: "stack" }, some.map((p) => bringCard(p, can, folder, Boolean(open) && fold(p.name) === fold(open))))
     : el("p", { class: "empty" }, "Nothing to bring: you have every song in your Spotify playlists as a file."));
   if (some.length && all.length) parts.push(el("p", { class: "note bring-all" }, `You have every song of these as files: ${all.map((p) => p.name).join(", ")}.`));
   body.replaceChildren(...parts);
@@ -1892,36 +1985,51 @@ function askBring(p, folder) {
       const r = await post("/api/bring/start", { playlist: p.name });
       box.close();
       if (r.error) return toast(r.error);
-      if (location.hash !== "#/add?tab=bring") location.hash = "#/add?tab=bring"; // the top of the tab, where the run shows
-      else { route(); window.scrollTo(0, 0); }
+      bringHidden = "";
+      S.meta.bring = { running: true, stopping: false, playlist: r.playlist || p.name, done: 0, total: r.total || p.left, name: "", failed: "", said: "" };
+      if (location.hash === "#/get") route(); else location.hash = "#/get"; // the top of the page, where the run shows
     } }, "Bring them");
     return [el("p", { class: "note" }, `Pressling looks for each one's official upload on YouTube and fetches it with your downloader into ${folder}, one at a time. That takes about ${time}. You can stop whenever you like: what's brought stays, and the rest can be brought later.`),
       el("p", { class: "note" }, "A song with no official upload is left for you, with the reason. Then press Curate to check what came in."),
       el("div", { class: "modal-go" }, el("button", { class: "linkish", type: "button", onclick: () => box.close() }, "Cancel"), go)];
   });
 }
-function watchBring() {
-  if (bringTimer) return;
-  let missed = 0;
-  const tick = async () => {
-    const j = await fetch("/api/bring?job=1", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-    if (!j) { bringTimer = ++missed < 20 ? setTimeout(tick, 3000) : null; return; } // no answer: it asks again for a minute before it takes the app to be gone
-    missed = 0;
-    if (j.running) {
-      if (bringShown && view.contains(bringShown.card)) bringShown.bar.show(bringHead(j), j.name || "Starting…", j.total ? j.done / j.total : 0, j.stopping);
-      bringTimer = setTimeout(tick, 1500);
-      return;
-    }
-    bringTimer = null;
-    toast(j.failed || j.said || "Done.");
-    if (await safeLoad()) route(); // the songs brought are new downloads, for Curate
-  };
-  bringTimer = setTimeout(tick, 800);
+function downloadsPart(folder) {
+  const inbox = S.songs.filter((s) => s.area === "inbox" && !s.done), fresh = inbox.filter(isFresh).sort((a, b) => fold(a.file).localeCompare(fold(b.file))), waiting = inbox.length - fresh.length;
+  const ids = fresh.map((s) => s.id), tagged = (s) => { const t = [s.artist, s.title].filter(Boolean).join(" - "); return t && fold(t) !== fold(s.file.replace(/\.[^.]+$/, "")) ? t : ""; }; // what its tags say, when that isn't its name
+  const row = (s) => el("div", { class: "row has-play", dataset: { song: s.id }, onclick: () => openDrawer(s.id) },
+    coverEl(s, () => playQueue(ids, ids.indexOf(s.id), "New downloads")),
+    el("div", { class: "grow" }, el("div", { class: "now", title: s.file }, s.file), tagged(s) ? el("div", { class: "was" }, `Tagged ${tagged(s)}`) : null),
+    el("span", { class: "time" }, clock(s.secs)));
+  return el("section", { class: "card get-downloads" },
+    el("p", { class: "note" }, fresh.length ? `${plural(fresh.length, "new song")} for Curate to look up.` : `No new songs in ${folder}.`,
+      waiting ? [" ", el("a", { href: "#/check?kind=waiting" }, `${plural(waiting, "song")} Curate couldn't settle ${waiting === 1 ? "waits" : "wait"} for you on To check`), "."] : null),
+    fresh.length ? el("div", { class: "rows scrolled" }, fresh.map(row)) : null);
+}
+function latelyPart() {
+  const box = el("div", {}, el("p", { class: "note" }, "Looking…"));
+  fetch("/api/fetched", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((o) => {
+    if (!view.contains(box)) return; // you went to another page meanwhile
+    if (!o) return box.replaceChildren(el("p", { class: "note" }, "Couldn't reach the app. Is it still running?"));
+    if (!o.songs.length) return box.replaceChildren(el("p", { class: "empty" }, "Nothing fetched yet. The songs you get here show up in this list, with what became of each."));
+    const row = (x) => { const bare = x.link && x.name === x.link; return el("li", { class: `got-${x.state}` }, // (bare: a link that couldn't be fetched goes by its link)
+      x.id ? el("button", { class: "bring-name open-song", type: "button", onclick: () => openDrawer(x.id) }, x.name)
+        : bare ? el("a", { class: "bring-name", href: x.link, target: "_blank", rel: "noreferrer noopener" }, x.name) : el("span", { class: "bring-name" }, x.name),
+      el("span", { class: "sub" }, `${x.kind === "link" ? "from a link" : x.playlist ? `from ${x.playlist}` : "from Spotify"}, ${dayWords(x.at)}`),
+      x.link && !bare ? el("a", { class: "fact-link bring-link", href: x.link, target: "_blank", rel: "noreferrer noopener" }, x.kind === "link" ? "Its link" : "Its upload") : null,
+      el("span", { class: "bring-said" }, x.said)); };
+    const first = o.songs.slice(0, 15), rest = o.songs.slice(15);
+    box.replaceChildren(el("section", { class: "card get-lately" },
+      el("ul", { class: "bring-list" }, first.map(row)),
+      rest.length ? el("details", { class: "twin" }, el("summary", {}, `Show ${plural(rest.length, "more song")}`), el("ul", { class: "bring-list" }, rest.map(row))) : null,
+      o.total > o.songs.length ? el("p", { class: "note" }, `And ${plural(o.total - o.songs.length, "earlier song")}.`) : null));
+  });
+  return box;
 }
 
 /* ---------- curate: what the app does with no AI ---------- */
 let curateTimer = null;
-const freshSongs = () => S.songs.filter((s) => s.area === "inbox" && !s.done && !s.looked && !S.decisions[`waiting:${s.key}`]).length;
+const freshSongs = () => S.songs.filter(isFresh).length;
 const answersToRun = () => Object.entries(S.decisions).filter(([k, d]) => k.startsWith("waiting:inbox/") && /\.(mp3|flac|m4a)$/i.test(k) && S.songs.some((s) => `waiting:${s.key}` === k && !s.done) && (d.action === "pick" || d.action === "game" || (d.action === "identify" && /\s[-–—]\s/.test(d.note || "")))).length;
 function answersWaiting() { // what's been answered and not carried out yet, by who can do it
   const out = { genres: 0, drops: 0, wrong: 0, research: 0 }, songs = new Map(S.songs.map((s) => [s.key, s]));
@@ -2008,7 +2116,7 @@ function watchCurate() {
   curateTimer = setTimeout(tick, 400);
 }
 
-/* ---------- songs from links: pasted on To check, fetched with your downloader into your downloads, for Curate ---------- */
+/* ---------- songs from links: pasted on Get songs, fetched with your downloader into your downloads, for Curate ---------- */
 let linksTimer = null, linksHidden = ""; // the run being watched; the last run's words, once you've hidden them
 const linksBars = new WeakMap(); // the bar of the run in each box, for as long as the run lasts
 const linksHead = (j) => `Getting song ${fmt(Math.min(j.done + 1, j.total))} of ${fmt(j.total)}`;
@@ -2043,32 +2151,6 @@ function linksBar() {
   return box;
 }
 function repaintLinks() { const box = $("#links-bar"); if (box) paintLinks(box); }
-function askLinks() {
-  modal("Get songs from links", (box) => {
-    const ready = Boolean(S.meta.fetch), said = el("p", { class: "modal-said", role: "alert" });
-    const text = el("textarea", { class: "links-text", rows: 6, spellcheck: "false", autocomplete: "off", placeholder: "Paste links here, one per line", "aria-label": "Links to songs" });
-    const go = el("button", { class: "btn primary small", type: "button", disabled: !ready, onclick: async () => {
-      if (!text.value.trim()) return text.focus();
-      go.disabled = true;
-      go.textContent = "Starting…";
-      const r = await post("/api/links/start", { text: text.value });
-      if (r.error) { go.disabled = false; go.textContent = "Get them"; said.textContent = r.error; return; }
-      box.close();
-      linksHidden = "";
-      S.meta.links = { running: true, stopping: false, done: 0, total: r.total, name: "", failed: "", said: "", each: [] };
-      if ($("#links-bar")) repaintLinks(); else location.hash = "#/check";
-      watchLinks();
-    } }, "Get them");
-    text.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) go.click(); });
-    setTimeout(() => text.focus(), 0);
-    return [el("p", { class: "note" }, "Links to songs on YouTube, SoundCloud or any site your downloader can fetch from. Pressling fetches them with your downloader into your downloads folder, one at a time. Then press Curate: what it can check goes into your library, and the rest waits here."),
-      ready ? null : el("p", { class: "note bring-setup" }, "First choose how Pressling fetches songs: ", el("a", { href: "#/settings", onclick: () => box.close() }, "Settings"), ", under Better copies."),
-      text,
-      el("p", { class: "note" }, "One song per link: a link from inside a playlist or a YouTube Mix gets only the song it points at, and a whole playlist or channel isn't fetched."),
-      said,
-      el("div", { class: "modal-go" }, el("button", { class: "linkish", type: "button", onclick: () => box.close() }, "Cancel"), go)];
-  });
-}
 function watchLinks() {
   if (linksTimer) return;
   let missed = 0;
@@ -2331,9 +2413,9 @@ function behindSetting() { // how an effect shows behind the page, kept on this 
     el("p", { class: "note" }, "When an effect is on, how much of it shows behind Now Playing (and, with All pages on, a little less behind the other pages, as there is more to read) and how soft it is there. Full view always shows it whole and sharp, and so does a machine too slow for the blur. The same two are under Adjust on Now Playing."),
     ...behindKnobs("fx-knob vibe-note"));
 }
-function curatorOff() { // an old link to To check or Progress, with the Curator off
+function curatorOff() { // an old link to To check, Get songs or Progress, with the Curator off
   view.replaceChildren(el("div", {}, el("div", { class: "page-head" }, el("h1", {}, "The Curator is off")),
-    el("p", { class: "empty" }, "To check and Progress belong to the Curator. Turn it on in Settings, under Extras, to see them again."),
+    el("p", { class: "empty" }, "To check, Get songs and Progress belong to the Curator. Turn it on in Settings, under Extras, to see them again."),
     el("div", { class: "actions" }, el("a", { class: "btn small", href: "#/settings" }, icon("sliders", 14), "Settings"))));
 }
 async function swapNow(song, row) { // Use found version, with a way to fetch it set in Settings: fetched, checked against yours, swapped in
@@ -2376,7 +2458,7 @@ function betterSetting() { // how Use found version fetches a better copy: nobod
       toast("Saved.");
     } }, "Save");
     box.replaceChildren(el("div", { class: "card better-setting" }, el("h2", {}, "Better copies"),
-      el("p", { class: "note" }, "When you press Use found version on To check, Pressling can fetch the better copy itself, check that it's the same recording as yours, and swap it in. Your old copy goes to the Set aside folder. Bring to local, under Playlists, and Get songs from links, on To check, fetch songs the same way."),
+      el("p", { class: "note" }, "When you press Use found version on To check, Pressling can fetch the better copy itself, check that it's the same recording as yours, and swap it in. Your old copy goes to the Set aside folder. Get songs, in the menu, fetches songs the same way: from links you paste, and the ones you only have on Spotify."),
       el("label", { class: "better-with" }, el("span", {}, "Fetch them with"), choice), own, save));
   });
   return box;
@@ -4748,9 +4830,9 @@ if ("mediaSession" in navigator) {
 }
 
 /* ---------- frame ---------- */
-const PAGES = ["home", "songs", "artists", "albums", "labels", "check", "add", "progress", "settings", "now"];
-const NAV = [["home", "Overview", "home", "#/"], ["songs", "Songs", "music", "#/songs"], ["artists", "Artists", "user", "#/artists"], ["albums", "Albums", "disc", "#/albums"], ["labels", "Labels", "tag", "#/labels"], ["check", "To check", "ears", "#/check"], ["add", "Playlists", "listadd", "#/add"], ["progress", "Progress", "bars", "#/progress"]];
-$("#rail-links").replaceChildren(...NAV.map(([k, label, ic, href]) => el("a", { class: "nav", href, dataset: { page: k } }, icon(ic, 18), label, k === "check" || k === "add" ? el("span", { class: "count", id: `${k}-count` }) : null)));
+const PAGES = ["home", "songs", "artists", "albums", "labels", "check", "get", "add", "progress", "settings", "now"];
+const NAV = [["home", "Overview", "home", "#/"], ["songs", "Songs", "music", "#/songs"], ["artists", "Artists", "user", "#/artists"], ["albums", "Albums", "disc", "#/albums"], ["labels", "Labels", "tag", "#/labels"], ["check", "To check", "ears", "#/check"], ["get", "Get songs", "import", "#/get"], ["add", "Playlists", "listadd", "#/add"], ["progress", "Progress", "bars", "#/progress"]];
+$("#rail-links").replaceChildren(...NAV.map(([k, label, ic, href]) => el("a", { class: "nav", href, dataset: { page: k } }, icon(ic, 18), label, ["check", "get", "add"].includes(k) ? el("span", { class: "count", id: `${k}-count` }) : null)));
 $("#vol-icon").append(icon("vol", 16));
 $("#prev").append(icon("prev", 20));
 $("#next").append(icon("next", 20));
@@ -4808,7 +4890,12 @@ function route(back) {
   if (S.setup) return pageSetup();
   if (!(history.state && history.state.at)) history.replaceState({ ...(history.state || {}), at: Math.random().toString(36).slice(2) }, ""); // this page's place in the history, for coming back to it
   entry = history.state.at;
-  const [path, qs] = location.hash.replace(/^#\/?/, "").split("?");
+  let [path, qs] = location.hash.replace(/^#\/?/, "").split("?");
+  if (path === "add" && new URLSearchParams(qs || "").get("tab") === "bring") { // Bring to local was a tab of Playlists: it's on Get songs now
+    qs = q2({ list: new URLSearchParams(qs).get("list") });
+    path = "get";
+    history.replaceState(history.state, "", `#/get${qs ? `?${qs}` : ""}`);
+  }
   const asked = { playlists: "add", overview: "home" }[path] || path || "home", page = PAGES.includes(asked) ? asked : "home"; // (#/playlists is the Playlists page too)
   if (page !== asked) history.replaceState(history.state, "", "#/"); // an address the app doesn't know is Overview, and the menu says so
   const params = new URLSearchParams(page === asked ? qs || "" : "");
@@ -4819,8 +4906,8 @@ function route(back) {
   document.querySelectorAll(".nav").forEach((n) => { const on = n.dataset.page === page; n.classList.toggle("active", on); on ? n.setAttribute("aria-current", "page") : n.removeAttribute("aria-current"); });
   moveNav();
   paintRailLists();
-  const pages = { home: pageHome, songs: pageSongs, artists: pageArtists, albums: pageAlbums, labels: pageLabels, check: pageCheck, add: pageAdd, progress: pageProgress, settings: pageSettings, now: pageNow };
-  if (!extra("curator")) Object.assign(pages, { check: curatorOff, progress: curatorOff });
+  const pages = { home: pageHome, songs: pageSongs, artists: pageArtists, albums: pageAlbums, labels: pageLabels, check: pageCheck, get: pageGet, add: pageAdd, progress: pageProgress, settings: pageSettings, now: pageNow };
+  if (!extra("curator")) Object.assign(pages, { check: curatorOff, get: curatorOff, progress: curatorOff });
   (pages[page] || pageHome)(params);
   syncFx();
   view.scrollTop = 0;

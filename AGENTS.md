@@ -211,6 +211,7 @@ Checking a song includes asking whether a better recording of it exists: first t
 
 The songs in the person's Spotify playlists that they don't have as files can be fetched from their official uploads, the copies YouTube makes from what each song's distributor delivers (the same files Spotify streams).
 
+- On the page it's **Get songs**: each playlist with its **Bring** button, and under Fetched lately what became of each song fetched, from links too.
 - `pressling bring` lists each playlist, as their last **Check Spotify** found it, with how many of its songs are left to bring. `pressling bring "<playlist>" --list` lists those songs and what became of the ones brought before. A playlist can be named by its letters alone: "Rave Master Mix" is "💊 Rave Master Mix 💊".
 - `pressling bring "<playlist>"` fetches them one at a time, with the downloader set under **Settings → Better copies**, into their first downloads folder as "Artist - Title (Version)". Then run `pressling curate` and do everything under **After Curate**, as for any download. `--most N` brings a few, and `--dry-run` only finds the uploads.
 - These are real downloads and slow (about half a minute a song): bring only what the person asked for, and ask before a big playlist.
@@ -227,7 +228,7 @@ The songs in the person's Spotify playlists that they don't have as files can be
 
 ## Songs from links
 
-The person can paste links to songs on To check (**Get songs from links**) or give them to you. `pressling get LINK ...` (or `--from FILE`, a text
+The person can paste links to songs on the page's **Get songs** or give them to you. `pressling get LINK ...` (or `--from FILE`, a text
 file with links in it) fetches each link's song with the downloader set under **Settings → Better copies** into their first downloads folder, one at a
 time. Then run `pressling curate` and do everything under **After Curate**, as for any download.
 
@@ -247,7 +248,7 @@ time. Then run `pressling curate` and do everything under **After Curate**, as f
 If your AI app has its own browser (the Claude desktop app's Browser pane, for example), open the page there, beside the conversation. You and the person then look at the same cards, and you can check how a change really looks. Reading the page is fine. Answering on it is theirs: don't click their answers for them unless they ask.
 
 `pressling serve` gives the person a local page to explore the library and answer what only ears can settle. It's a music player
-first: the Curator (Curate, To check, Progress, Double-check) and Spotify are extras, turned on or off under Settings → Extras
+first: the Curator (Curate, To check, Get songs, Progress, Double-check) and Spotify are extras, turned on or off under Settings → Extras
 (`[extras] curator` and `spotify` in `pressling.toml`; with no choice made, the Curator is on when there's a downloads folder or a log,
 and Spotify once it's set up or has been checked). Off only hides that part of the page: the commands still work, so if the person
 asks you to curate with the Curator off, say they'll see the results once they turn it on. With no config

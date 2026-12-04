@@ -40,6 +40,12 @@ CUT = re.compile(r"(?:radio|single|short|album)?(?:edit|mix|version|cut)|(?:(?:1
 SAME_CUT_S = 1  # how close the lengths must be for a cut one service names and the other doesn't
 ABOUT_AS_LONG_S = 20  # a version on a record this close to a brought song's length can be it (curate.MAX_GAP_S)
 TEMP_PREFIX, TEMP_SUFFIX = ".tmp_bring_", ".part"  # a song on its way into your downloads: no player or Curate lists a name like that
+COLOURS = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")  # a terminal's colour codes, which a helper or a downloader prints when colour is forced
+
+
+def plainly(said):
+    """What a helper or a downloader said, on one line and without colour codes."""
+    return " ".join(COLOURS.sub("", str(said or "")).split())
 
 
 class Stop(Exception):
@@ -191,18 +197,27 @@ def counts(found, record):
     return sorted(out, key=lambda p: (-p["left"], p["name"].casefold()))
 
 
-def _where(entry, inbox_songs, now_called=lambda path: os.path.splitext(os.path.basename(path))[0]):
-    """What became of a song brought before, in words for the person. `now_called` names a song of yours as it's called today."""
-    if entry.get("same_as"):
-        return f"The same recording as your {now_called(entry['same_as'])}"
-    song = inbox_songs.get(webapp.norm(entry.get("file") or ""))
-    if song and song["done"]:
-        return "In your library"
-    if song and song.get("looked"):
-        return "Waiting for you on To check"
-    if song or os.path.isfile(entry.get("file") or ""):
-        return "In your downloads, for Curate to look up"
-    return "Not in your downloads any more"
+def became(entry, written, here, inbox):
+    """What became of a song fetched into your downloads, from Spotify or from a link: {state, said, id}. state is library (id: the song in your library), same
+    (the same recording as a song of yours, id: that song), waiting (on To check), downloads (not looked up yet), gone or failed. written is the collection's
+    written_from(); here and inbox are its songs in your library and in your downloads, by their paths (webapp.norm)."""
+    if entry.get("state") == "failed":
+        return dict(state="failed", said=f"Couldn't be fetched: {plainly(entry.get('why')) or 'no reason given'}", id="")
+    made, source = written
+    file = webapp.norm(entry["file"]) if isinstance(entry.get("file"), str) and entry["file"] else ""
+    song, got = (here.get(made.get(file, "")), inbox.get(file)) if file else (None, None)  # (the latest copy written from it: it may have been written again since)
+    if song or (got and got["done"]):
+        return dict(state="library", said="In your library", id=song["id"] if song else "")
+    if isinstance(entry.get("same_as"), str) and entry["same_as"]:
+        was = webapp.norm(entry["same_as"])
+        twin = here.get(was) or here.get(made.get(source.get(was, ""), ""))  # that song of yours, under its name today
+        return dict(state="same", said=f"The same recording as your {os.path.splitext(twin['file'] if twin else os.path.basename(entry['same_as']))[0]}",
+                    id=twin["id"] if twin else "")
+    if got and got.get("looked"):
+        return dict(state="waiting", said="Waiting for you on To check", id=got["id"])
+    if got or (file and os.path.isfile(entry["file"])):
+        return dict(state="downloads", said="In your downloads, for Curate to look up", id=got["id"] if got else "")
+    return dict(state="gone", said="Not in your downloads any more", id="")
 
 
 def rows(collection, playlist):
@@ -211,19 +226,17 @@ def rows(collection, playlist):
     name = named(playlist, found["lists"]) if found else None
     if not name:
         return None
-    inbox_songs = {webapp.norm(s["_path"]): s for s in collection.songs.values() if s["area"] == "inbox"}
-    names = {webapp.norm(s["_path"]): s["file"] for s in collection.songs.values() if s["area"] == "library"}
-
-    def now_called(path):  # a song of yours by its name today: it may have been written again under another one since it was noted
-        return os.path.splitext(names.get(collection.copy_now(path)) or os.path.basename(path))[0]
-
+    with collection.lock:
+        written = collection.written_from()
+        here = {webapp.norm(s["_path"]): s for s in collection.songs.values() if s["area"] == "library"}
+        inbox = {webapp.norm(s["_path"]): s for s in collection.songs.values() if s["area"] == "inbox"}
     out = []
     for i in found["lists"][name]:
         state, entry, song = state_of(i, found, record), record.get(i) or {}, found["songs"][i]
         if state == "yours":
             continue
-        said = (_where(entry, inbox_songs, now_called) if state == "brought" else entry.get("why") or "No official upload on YouTube." if state == "none"
-                else f"Couldn't be fetched last time: {entry.get('why', '')}" if entry.get("state") == "failed" else "")
+        said = (became(entry, written, here, inbox)["said"] if state == "brought" else entry.get("why") or "No official upload on YouTube." if state == "none"
+                else f"Couldn't be fetched last time: {plainly(entry.get('why'))}" if entry.get("state") == "failed" else "")
         url = str(entry.get("url") or "")
         out.append(dict(id=i, name=song_name(song), secs=song["secs"], state=state, said=said, url=url if WATCH.fullmatch(url) else ""))
     return dict(playlist=name, songs=out)
@@ -261,8 +274,8 @@ def same_song(line, song, gap=0):
 
 def _trouble(answer):
     """What went wrong asking YouTube, in a few words."""
-    why = answer.get("error") if isinstance(answer, dict) else ""
-    return f"YouTube couldn't be asked just now ({' '.join(str(why).split())[:160]})." if why else "YouTube couldn't be asked just now."
+    why = plainly(answer.get("error")) if isinstance(answer, dict) else ""
+    return f"YouTube couldn't be asked just now ({why[:160]})." if why else "YouTube couldn't be asked just now."
 
 
 def _looked_at(yt, vid, song):
@@ -728,7 +741,7 @@ def said(result, folder=""):
 # ---------------- from the page ----------------
 
 def overview(server):
-    """What the Bring to local tab shows: whether songs can be fetched, each playlist's numbers, and the run in progress or the last one."""
+    """What Get songs shows of Bring to local: whether songs can be fetched, each playlist's numbers, and the run in progress or the last one."""
     collection = server.collection
     how, _ = swap.setting()
     folder = downloads_folder(collection.paths) if collection else None

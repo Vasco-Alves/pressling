@@ -271,8 +271,9 @@ def get(paths, todo, how, command, stopping=None, progress=None, fetch=None, loo
                 out["stopped"] = True
                 break
             fails += 1
-            record[key] = dict(state="failed", link=link, why=str(ex), at=today)
-            out["each"].append(dict(link=link, name=name_for(title, channel, key=key) if title else "", state="failed", said=str(ex)))
+            why = bring.plainly(ex)  # (some downloaders print colour codes)
+            record[key] = dict(state="failed", link=link, why=why, at=today)
+            out["each"].append(dict(link=link, name=name_for(title, channel, key=key) if title else "", state="failed", said=why))
         else:
             fails = 0
             name = os.path.splitext(os.path.basename(dest))[0]
@@ -301,6 +302,35 @@ def said(result, folder=""):
              f"{failed} couldn't be fetched, and can be tried again." if failed else "",
              f"{left} {'link was' if left == 1 else 'links were'} left out." if left else "", result.get("said") or ""]
     return " ".join(p for p in parts if p)
+
+
+# ---------------- what became of them ----------------
+
+LATELY = 100  # songs the Get songs page lists under Fetched lately
+
+
+def lately(collection, most=LATELY):
+    """The songs fetched lately, from the links you pasted and from your Spotify playlists, newest first, each with what became of it:
+    {songs: [{name, kind: link | spotify, playlist, link, at, state, said, id}], total}. The songs Bring to local found no official upload for weren't fetched,
+    so they aren't here: each playlist lists those."""
+    paths = collection.paths
+    fetched, brought = read_record(paths) or {}, bring.read_record(paths) or {}
+    with collection.lock:
+        written = collection.written_from()
+        here = {webapp.norm(s["_path"]): s for s in collection.songs.values() if s["area"] == "library"}
+        inbox = {webapp.norm(s["_path"]): s for s in collection.songs.values() if s["area"] == "inbox"}
+    found = []
+    for n, (kind, e) in enumerate([("link", e) for e in fetched.values()] + [("spotify", e) for e in brought.values()]):
+        if e.get("state") not in ("fetched", "brought", "failed"):
+            continue
+        link = str(e.get("link") or e.get("url") or "")
+        lists = [str(p) for p in e.get("playlists") or [] if isinstance(p, str)] if isinstance(e.get("playlists"), list) else []
+        found.append(dict(name=" ".join(str(e.get("name") or e.get("title") or "").split()) or link or "A song", kind=kind, playlist=lists[0] if lists else "",
+                          link=link if re.match(r"https?://\S+$", link) else "", at=str(e.get("at") or "")[:10], n=n, **bring.became(e, written, here, inbox)))
+    found.sort(key=lambda x: (x["at"], x["n"]), reverse=True)  # newest first: a day's songs in the order they were noted down, the last first
+    for x in found:
+        del x["n"]
+    return dict(songs=found[:most], total=len(found))
 
 
 # ---------------- from the page ----------------

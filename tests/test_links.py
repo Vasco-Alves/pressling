@@ -356,6 +356,140 @@ class ThroughTheApp(Base):
         self.assertIn("/api/links/start", webapp.PC_ONLY)
         self.assertIn("/api/links/stop", webapp.PC_ONLY)
 
+    def test_the_get_songs_page_asks_what_became_of_the_songs_fetched(self):
+        self.assertEqual(self.ask("GET", "/api/fetched"), (200, dict(songs=[], total=0)))
+        meta = self.ask("GET", "/api/all")[1]["meta"]
+        self.assertFalse(meta["bring"]["running"], "a Bring to local run shows on Get songs whatever page started it")
+        self.assertEqual(meta["downloads"], "Downloads", "where the songs you get go, by name")
+
+
+class FetchedLately(Base):
+    """The Get songs page's Fetched lately: the songs fetched from links and from Spotify, newest first, each with what became of it."""
+
+    def setUp(self):
+        super().setUp()
+        self.paths = webapp.app_paths()
+
+    def note(self, fetched=None, brought=None):
+        for path, record in ((links.record_path(self.paths), fetched), (bring.record_path(self.paths), brought)):
+            if record:
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(record, f)
+
+    def download(self, name):
+        return write_mp3(os.path.join(self.inbox, name + ".mp3"), frames=40, title="", artist="", album="", genre="")
+
+    def written(self, src, dest):
+        self.rows.append(dict(date="2026-12-01T10:00:00", status="ok", src=src, dest=dest, artist="A", title="B", genre="Trance"))
+        self.save_log()
+
+    def lately(self, **most):
+        self.collection = webapp.Collection(self.paths)
+        self.collection.refresh()
+        return links.lately(self.collection, **most)
+
+    def id_of(self, path):
+        return next(s["id"] for s in self.collection.songs.values() if webapp.norm(s["_path"]) == webapp.norm(path))
+
+    def test_each_song_says_what_became_of_it_newest_first(self):
+        kept = self.download("Kai Tracid - Life Is Too Short")
+        mine = write_mp3(os.path.join(self.lib, "Trance", "Kai Tracid - Life Is Too Short.mp3"), title="Life Is Too Short", artist="Kai Tracid", genre="Trance")
+        self.written(kept, mine)
+        waiting = self.download("ASYS - Deeper [HQ]")
+        with open(webapp.curated_path(self.paths), "w", encoding="utf-8") as f:
+            json.dump(dict(songs={"inbox/Downloads/ASYS - Deeper [HQ].mp3": dict(why="Three mixes on the record, and the lengths don't decide.")}), f)
+        new = self.download("Rave Uploads - New One")
+        old_name = os.path.join(self.lib, "Trance", "Rexanthony - Polaris Dream.mp3")  # the song of yours it's the same as, written again under another name since
+        twin = write_mp3(os.path.join(self.lib, "Trance", "Rexanthony - Polaris Dream (Radio Version).mp3"), title="Polaris Dream (Radio Version)", artist="Rexanthony", genre="Trance")
+        self.written("C:/old/polaris.mp3", old_name)
+        self.written("C:/old/polaris.mp3", twin)
+        failed = "https://www.youtube.com/watch?v=fail0000000"
+        self.note(fetched={
+            "abcdefghij0": dict(state="fetched", link=SONG_A, name="Kai Tracid - Life Is Too Short", file=kept, at="2026-12-01"),
+            "klmnopqrst1": dict(state="fetched", link=SONG_B, name="ASYS - Deeper [HQ]", file=waiting, at="2026-12-02"),
+            "Xy12Ab34Cd5": dict(state="fetched", link=IN_A_MIX, name="Rave Uploads - New One", file=new, at="2026-12-03"),
+            "gone0000000": dict(state="fetched", link="https://www.youtube.com/watch?v=gone0000000", name="Gone Song", file=os.path.join(self.inbox, "Gone Song.mp3"), at="2026-11-20"),
+            "fail0000000": dict(state="failed", link=failed, why="HTTP Error 403: Forbidden", at="2026-12-03")},
+            brought={
+            "track1": dict(state="brought", name="Rexanthony - Polaris Dream", secs=290, playlists=["Rave Master Mix", "Trance"], file=os.path.join(self.inbox, "Rexanthony - Polaris Dream.mp3"),
+                           url="https://www.youtube.com/watch?v=PolarisDrm0", same_as=old_name, at="2026-12-03"),
+            "track2": dict(state="none", name="No Upload - Anywhere", secs=200, playlists=["Trance"], why="No official upload names it", at="2026-12-04")})
+        got = self.lately()
+        self.assertEqual([(x["name"], x["kind"], x["state"]) for x in got["songs"]], [
+            ("Rexanthony - Polaris Dream", "spotify", "same"), (failed, "link", "failed"), ("Rave Uploads - New One", "link", "downloads"),
+            ("ASYS - Deeper [HQ]", "link", "waiting"), ("Kai Tracid - Life Is Too Short", "link", "library"), ("Gone Song", "link", "gone")],
+            "a song Bring to local found no official upload for wasn't fetched: its playlist lists it")
+        self.assertEqual(got["total"], 6)
+        by = {x["state"]: x for x in got["songs"]}
+        self.assertEqual((by["same"]["said"], by["same"]["id"]), ("The same recording as your Rexanthony - Polaris Dream (Radio Version)", self.id_of(twin)), "under its name today")
+        self.assertEqual((by["same"]["playlist"], by["same"]["link"], by["same"]["at"]), ("Rave Master Mix", "https://www.youtube.com/watch?v=PolarisDrm0", "2026-12-03"))
+        self.assertEqual((by["library"]["said"], by["library"]["id"]), ("In your library", self.id_of(mine)))
+        self.assertEqual((by["waiting"]["said"], by["waiting"]["id"]), ("Waiting for you on To check", self.id_of(waiting)))
+        self.assertEqual((by["downloads"]["said"], by["downloads"]["id"]), ("In your downloads, for Curate to look up", self.id_of(new)))
+        self.assertEqual((by["gone"]["said"], by["gone"]["id"]), ("Not in your downloads any more", ""))
+        self.assertEqual((by["failed"]["said"], by["failed"]["link"]), ("Couldn't be fetched: HTTP Error 403: Forbidden", failed))
+        self.assertEqual([x["name"] for x in self.lately(most=2)["songs"]], ["Rexanthony - Polaris Dream", failed])
+        self.assertEqual(self.lately(most=2)["total"], 6, "and how many there are in all")
+
+    def test_a_copy_written_again_under_another_name_is_still_in_your_library(self):
+        kept = self.download("Kai Tracid - Life Is Too Short")
+        self.written(kept, os.path.join(self.lib, "Trance", "Kai Tracid - Life Is Too Short.mp3"))
+        now = write_mp3(os.path.join(self.lib, "Acid", "Kai Tracid - Life Is Too Short (Original Mix).mp3"), title="Life Is Too Short (Original Mix)", artist="Kai Tracid", genre="Acid")
+        self.written(kept, now)
+        self.note(fetched={"abcdefghij0": dict(state="fetched", link=SONG_A, name="Kai Tracid - Life Is Too Short", file=kept, at="2026-12-01")})
+        got = self.lately()["songs"]
+        self.assertEqual([(x["state"], x["id"]) for x in got], [("library", self.id_of(now))])
+
+    def test_only_web_links_are_links(self):
+        self.note(fetched={"abcdefghij0": dict(state="fetched", link="javascript:alert(1)", name="  A   Song ", file=os.path.join(self.inbox, "A Song.mp3"), at="2026-12-01")})
+        got = self.lately()["songs"]
+        self.assertEqual([(x["name"], x["link"]) for x in got], [("A Song", "")])
+
+    def test_with_nothing_fetched(self):
+        self.assertEqual(self.lately(), dict(songs=[], total=0))
+
+    def test_a_reason_comes_without_the_colour_codes_a_helper_printed(self):
+        coloured = "YouTube couldn't be asked just now (\x1b[35m\"helper.py\"\x1b[0m, line \x1b[35m17\x1b[0m, \x1b[1;35mModuleNotFoundError\x1b[0m)."
+        self.note(brought={"track1": dict(state="failed", name="Somebody - Left One", secs=333, playlists=["Rave Master Mix"], why=coloured, at="2026-12-04")})
+        self.assertEqual(self.lately()["songs"][0]["said"], "Couldn't be fetched: YouTube couldn't be asked just now (\"helper.py\", line 17, ModuleNotFoundError).")
+        self.assertEqual(bring._trouble(dict(error="\x1b[0;31mERROR:\x1b[0m  Unable to download\n")), "YouTube couldn't be asked just now (ERROR: Unable to download).")
+
+
+WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "pressling", "web")
+
+
+class ThePage(unittest.TestCase):
+    """Get songs has a page of its own in the menu; the places that fetched songs before lead to it."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(WEB, "app.js"), encoding="utf-8") as f:
+            cls.app = f.read()
+
+    def body_of(self, head):
+        start = self.app.index(head)
+        return self.app[start:self.app.index("\n}\n", start) + 3]
+
+    def test_a_page_in_the_menu_between_to_check_and_playlists(self):
+        self.assertIn('["check", "To check", "ears", "#/check"], ["get", "Get songs", "import", "#/get"], ["add", "Playlists", "listadd", "#/add"]', self.app)
+        self.assertRegex(self.app, r'const PAGES = \[[^\]]*"get"')
+        self.assertIn("get: pageGet", self.app)
+        self.assertIn('for (const page of ["check", "get", "progress"])', self.app, "it's the Curator's: hidden with it")
+
+    def test_it_has_the_links_box_the_playlists_and_your_downloads(self):
+        page = self.body_of("\nfunction pageGet(")
+        for part in ("linksForm(ready, folder)", "bringPart(params, sp, folder)", "downloadsPart(folder)", "latelyPart()", "curateBar(true)", "linksBar()", "bringBar()"):
+            self.assertIn(part, page)
+        self.assertIn('fetch("/api/fetched"', self.body_of("\nfunction latelyPart("))
+        self.assertIn('post("/api/links/start", { text: text.value })', self.body_of("\nfunction linksForm("))
+
+    def test_the_old_places_lead_to_it(self):
+        self.assertIn('href: "#/get"', self.body_of("\nfunction pageCheck("), "To check's Get songs button")
+        self.assertIn("#/get?${q2({ list: name })}", self.app, "a playlist's Bring to local")
+        self.assertIn('get("tab") === "bring"', self.body_of("\nfunction route("), "an old address of the Bring to local tab")
+        self.assertNotIn("function askLinks(", self.app)
+        self.assertNotIn('tab === "bring"', self.app)
+
 
 class TheCommand(Base):
     def run_cli(self, *args):

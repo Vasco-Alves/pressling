@@ -560,6 +560,20 @@ kbd { padding: 1px 5px; border-radius: var(--r-xs); background: var(--surface-3)
 .links-each { margin-top: 8px; }
 .links-got .bring-said { color: var(--good); }
 .links-failed .bring-said, .links-left .bring-said { color: var(--serious); }
+.get-links .links-text { margin: 10px 0; }
+.get-go { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
+.get-go .note { flex: 1 1 260px; margin: 0; }
+.get-setup { border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); margin-bottom: 14px; }
+.get-setup h2 { margin-bottom: 4px; }
+.get-downloads > .note { margin: 0; }
+.get-page .note a:not(.btn) { color: var(--ink-2); text-decoration: underline; } /* a link in a sentence looks like one */
+.get-lately .bring-list { margin-top: 0; }
+.get-lately .bring-list:first-child li:first-child { border-top: 0; padding-top: 0; }
+.get-lately .open-song { text-align: left; }
+.get-lately .open-song:hover { text-decoration: underline; }
+.got-library .bring-said, .got-same .bring-said { color: var(--good); }
+.got-failed .bring-said { color: var(--serious); }
+.got-gone .bring-name, .got-gone .bring-said { color: var(--ink-3); }
 .hintbar { color: var(--ink-3); font-size: 13px; margin-top: 16px; }
 code { font: 12px ui-monospace, Consolas, monospace; background: var(--surface-2); padding: 1px 5px; border-radius: var(--r-xs); }
 
