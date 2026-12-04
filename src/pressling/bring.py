@@ -420,11 +420,15 @@ def same_version(track, title):
 
 
 def _its_versions(found, title):
-    """The versions on the record Discogs found for a brought song that are that very song, in that very mix if the title names one ({title, gap, ...})."""
+    """The versions on the record Discogs found for a brought song that are that very song, in that very mix if the title names one ({title, gap, ...}).
+    A remix (someone credited for remixing it) isn't the song itself when the title names no mix, whatever the record calls it: IOSYS's ごっすんリミックス
+    アイン is thirteen remixes of 魔理沙は大変なものを盗んでいきました, named "(Detroit Marisa City)" and the like, and not the song's own record. One the title
+    names as the record does is that remix."""
     if not found or not found.get("year"):
         return []
     tracks = [o for o in found.get("options") or [] if isinstance(o, dict)] or [dict(title=found.get("title") or "")]
-    return [o for o in tracks if same_version(o.get("title") or "", title)]
+    mixed, named = _a_mix(title), keys.plain(released_as(title))
+    return [o for o in tracks if same_version(o.get("title") or "", title) and (mixed or not o.get("remix") or keys.plain(released_as(o.get("title") or "")) == named)]
 
 
 def on_the_record(found, title):

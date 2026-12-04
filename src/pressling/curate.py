@@ -339,43 +339,87 @@ def release_kind(title, artist, compilations=False):
     return ""
 
 
-RELEASES_READ = 3  # releases of a name read for a brought song's very version (release_year)
+RELEASES_READ = 3  # releases of a name read for a brought song's very version (upload_release, whole_on_a_record)
 
 
-def release_year(album, artist, title):
-    """The year of the earliest release Discogs has by that name and artist with this very version of the song on it (bring.same_version), or "": when the record
-    the lookup found for a brought song doesn't have it, the one its upload is from may. Gigi D'Agostino's Tanzen Vision remix of L'Amour Toujours is on
-    Tecno Fes, of 2000, though its upload is a reissue of 2016, and Cocooma's Yellow Base is a single of 2018 and a 12" of 1997, "The Yellow Base".
+def _has_it(rel, artist, title, secs=None):
+    """Has this release (discogs.cond_release) this very version of the song (bring.same_version), credited to that artist, at about `secs` if that's given?"""
+    from . import bring
+    return any(t.get("type") in (None, "track") and bring.same_version(t.get("title") or "", title)
+               and resolve.artist_ok(artist, resolve.artists_text(t.get("artists") or rel["artists"]))
+               and (secs is None or (resolve.secs(t.get("dur")) and abs(resolve.secs(t["dur"]) - secs) <= resolve.SAME_LENGTH_S)) for t in rel["tracklist"])
+
+
+def upload_release(album, artist, title, various=False, history=None):
+    """The release a brought song's upload is from, as Discogs has it: the earliest of that name by that artist with this very version of the song on it, or None.
+    When the record the lookup found for a brought song doesn't have it, the one its upload is from may. Gigi D'Agostino's Tanzen Vision remix of L'Amour
+    Toujours is on Tecno Fes, of 2000, though its upload is a reissue of 2016, and Cocooma's Yellow Base is a single of 2018 and a 12" of 1997, "The Yellow Base".
     A name is looked for as the release has it, then without a number's leading zeros ("Hydraulix 09 (Remastered)" is Hydraulix 9); by that artist, then
-    by anyone of that name (Discogs knows Cherrymoon Trax as Cherry Moon Trax too)."""
+    by anyone of that name (Discogs knows Cherrymoon Trax as Cherry Moon Trax too). With `various`, a release of several artists counts too when none of the
+    artist's own has it, the song on it credited to that artist: a search for DJ Sharpnel's Take Cover finds nothing, and it's track 4 of Mokum's compilation
+    Fucking Hardcore Tokyo, of 2021. `history`: the genre your library gives each artist (resolve.pick_genre), for the order of its styles.
+    {year, title, link, cover_url, styles, various, compilation}: its year ("" if Discogs gives none), its title as Discogs writes it, its page (its master's
+    when it has one), its picture, its styles best first, whether it's of several artists, and whether Discogs calls it a compilation."""
     from . import bring
     bare = re.sub(r"\s*[(\[]([^()\[\]]*)[)\]]", lambda m: "" if keys.mastering_only(m.group(1)) else m.group(0), album or "").strip()  # without "(Remastered)"
     want = keys.plain(bring.released_as(bare))
     if not want or not artist:
-        return ""
+        return None
     named = lambda r: (r.get("title") or "").split(" - ", 1)[-1]  # noqa: E731  ("Artist - Title")
-    same = []
-    try:
+
+    def first(whose):  # the earliest release of that name with the song on it, of those `whose` accepts: (search result, release) or None
+        same = []
         for name in dict.fromkeys((bare, bring.released_as(bare))):
             for by in (dict(artist=artist), {}):
-                same = [r for r in discogs.search(release_title=name, **by) if resolve.artist_ok(artist, resolve.result_artist(r))
-                        and keys.plain(bring.released_as(named(r))) == want and "Unofficial Release" not in (r.get("format") or [])]
+                same = [r for r in discogs.search(release_title=name, **by) if whose(r) and keys.plain(bring.released_as(named(r))) == want
+                        and "Unofficial Release" not in (r.get("format") or [])]
                 if same:
                     break
             if same:
                 break
         for r in sorted(same, key=lambda r: (any(x in (r.get("format") or []) for x in resolve.SPECIAL), resolve.year_of(r)))[:RELEASES_READ]:
             rel = discogs.get(f"/releases/{r['id']}")
-            if not rel:
-                continue
-            c = discogs.cond_release(rel)
-            if any(t.get("type") in (None, "track") and bring.same_version(t.get("title") or "", title)
-                   and resolve.artist_ok(artist, resolve.artists_text(t.get("artists") or c["artists"])) for t in c["tracklist"]):
-                year = resolve.year_of(r) if resolve.year_of(r) < 9999 else resolve.year_of(c)
-                return str(year) if year < 9999 else ""
+            if rel and _has_it(c := discogs.cond_release(rel), artist, title):
+                return r, c
+        return None
+    try:
+        got = first(lambda r: resolve.artist_ok(artist, resolve.result_artist(r))) or (first(lambda r: resolve.result_artist(r) == "Various") if various else None)
     except Exception:  # noqa: BLE001  what Discogs can't say just now, it doesn't say
-        return ""
-    return ""
+        return None
+    if not got:
+        return None
+    r, c = got
+    year = resolve.year_of(r) if resolve.year_of(r) < 9999 else resolve.year_of(c)
+    pictures = sorted(c.get("images") or [], key=lambda i: i.get("type") != "primary")
+    several = resolve.result_artist(r) == "Various" or resolve.of_several_artists(c)
+    genre, options = resolve.pick_genre([r], c, artist, history or {})[:2]
+    return dict(year=str(year) if year < 9999 else "", title=resolve.one_script(c.get("title") or ""),
+                link=f"https://www.discogs.com/master/{c['master_id']}" if c.get("master_id") else f"https://www.discogs.com/release/{c['id']}",
+                cover_url=pictures[0]["uri"] if pictures else "", styles=[g for g in dict.fromkeys([genre, *options]) if g], various=several,
+                compilation=several or any("Compilation" in (f.get("desc") or []) for f in c.get("formats") or []))
+
+
+def release_year(album, artist, title):
+    """The year of the release a brought song's upload is from, by that artist (upload_release), or ""."""
+    return (upload_release(album, artist, title) or {}).get("year", "")
+
+
+def whole_on_a_record(artist, title, secs):
+    """Has Discogs this very version of the song at about its length (resolve.SAME_LENGTH_S) on a record that isn't a DJ's mix, by that artist or of several
+    artists? Then a song whose upload is from a DJ's mix is the whole track all the same: USAO's Tano*C Megamix closes the third mix CD of Tano*C Extra, which
+    lists no lengths, and USAO Best has it at 6:08, two seconds longer than its upload. Promos and the like don't count."""
+    if not (artist and title and secs):
+        return False
+    try:
+        found = [r for r in discogs.search(artist=artist, track=title) if resolve.regular(r) and not any("Mixed" in x for x in r.get("format") or [])
+                 and (resolve.artist_ok(artist, resolve.result_artist(r)) or resolve.result_artist(r) == "Various")]
+        for r in sorted(found, key=resolve.year_of)[:RELEASES_READ]:
+            rel = discogs.get(f"/releases/{r['id']}")
+            if rel and _has_it(discogs.cond_release(rel), artist, title, secs):
+                return True
+    except Exception:  # noqa: BLE001  what Discogs can't say just now, it doesn't say: the song waits, as it would have
+        return False
+    return False
 
 
 def dj_mix(title, year=None):
@@ -651,6 +695,10 @@ class Run:
         gap = found.get("dur_diff")
         length = "no length on the record" if gap is None else "length matches the record" if abs(gap) <= 1 else f"length within {abs(gap)} s of the record"
         toss = "genre toss-up: " + " / ".join(tossed(found)) if found.get("toss_up") else ""
+        if entry and "Compilation" in (found.get("album_why") or ""):  # the compilation its upload is from: its styles are its own, and the genre your library gives the artist
+            genres, whence = self._genres_for(found, entry, used.get("title") or "")  # comes first (Yatsuzaki DJ Sharpnel Megamax is J-Core, like DJ Sharpnel's others)
+            if genres and not whence and genres[0] != found.get("genre"):
+                found, toss = dict(found, genre=genres[0]), f"genre toss-up: {' / '.join(genres)}" if len(genres) > 1 else ""
         if entry:  # its upload may be older than every record Discogs has of it
             from . import bring
             found = bring.released_earlier(found, entry)
@@ -685,23 +733,33 @@ class Run:
         if not details or not any(type(s) in (int, float) and abs(heard - s) <= bring.NEAR_S + 1 for s in (entry.get("secs"), details.get("secs"))):  # not the very file that was brought
             return None
         album, title = bring.store_album(details.get("album")), bring.as_title(details.get("title") or entry.get("title") or "")
-        if album and not bring.named_after(album, title) and not bring.own_record(found, title) and dj_mix(album, _year_in(details.get("released"))):  # its record doesn't have it at this length
+        credit = bring.LABEL_NOTE.sub("", (bring.credit_of(entry) or details.get("artists") or [""])[0])
+        if (album and not bring.named_after(album, title) and not bring.own_record(found, title) and dj_mix(album, _year_in(details.get("released")))
+                and not whole_on_a_record(credit, title, heard)):  # its record doesn't have it at this length, nor does any but a DJ's mix
             self.hold(key, mix_cut(album, heard, found), found)
             return True
         tags = bring.official_tags(entry, details, found, spellings=self._spellings())
         if not why and resolve.d.base_title(tags["album"]) == resolve.d.base_title(found.get("album") or ""):  # the compilation is where its upload is from: the record says it all
             return None
-        credit = bring.LABEL_NOTE.sub("", (bring.credit_of(entry) or details.get("artists") or [""])[0])
-        dated = release_year(album, credit, title) if album and not bring.on_the_record(found, title) else ""  # the release its upload is from may be older than the upload
+        listed = bring.on_the_record(found, title)
+        its = (upload_release(album, credit, title, various=found.get("status") == "notfound", history=self.history)  # the release its upload is from, when the record found
+               if album and not listed else None)  # doesn't have it (a compilation of several artists only when Discogs has nothing else)
+        dated = its["year"] if its and not its["various"] else ""  # the artist's own may be older than the upload; a compilation's year isn't the song's
         kind = release_kind(tags["album"], credit, compilations=bring.own_record(found, tags["title"])) if tags["album"] else ""
         if kind or dated:  # a single's title, or a compilation's when Discogs has the song's own record, isn't the song's album
             tags = bring.official_tags(entry, details, found, kind, spellings=self._spellings(), its_release=dated)
-        genres, whence = self._genres_for(found, entry, title)
+        if its:  # on Discogs as the release its upload is from: its page, and the picture of an artist's own (a compilation's isn't the song's: the upload's art stays)
+            tags["discogs"] = its["link"]
+            if its["cover_url"] and not its["various"]:
+                tags["cover_url"] = its["cover_url"]
+        genres, whence = self._genres_for(found, entry, title, its=its)
         if not genres or not tags["artist"] or not tags["title"]:
             return None
         made = ", ".join(x for x in (details.get("label") or "", f"released {details['released']}" if details.get("released") else "") if x)
         reason = ("Discogs doesn't have it" if found.get("status") == "notfound" else f"Discogs has it only on a compilation, {found.get('release_title') or found.get('album')}"
                   if not why else f"on Discogs: {why.replace(';', ',').rstrip('.')}")  # (the notes' clauses are split at semicolons)
+        if its:
+            reason = f"Discogs has it only on a compilation, {its['title']}" if its["various"] else f"Discogs has it on {its['title']}, the release its upload is from"
         notes = [f"{AUTO_NOTE}: the official upload of a song brought from Spotify{f' ({made})' if made else ''}, as {reason}",
                  f"genre toss-up: {' / '.join(genres)}" if len(genres) > 1 else "", whence]
         self.last_dup = None
@@ -744,17 +802,21 @@ class Run:
                        "Your Spotify playlists that stream it now count your copy.", found)
         return True
 
-    def _genres_for(self, found, entry, title=""):
+    def _genres_for(self, found, entry, title="", its=None):
         """The genres a brought song could go under, best first, and where a guess came from: the record Discogs found for it, the one your rules pick from it
         first (your library's genre for its artist: Kai Tracid's Too Many Times is Acid like his Destructions, though more of its pressings say Hard Trance);
         the genre your library gives its artists; or else the commonest in the Spotify playlists it was brought from. A compilation's styles are its own, not
         the song's (Gusted's Jet Plane is Dance-pop only as a track of Techno Rave 2023), and so are a record's with only remixes of a song whose title names
-        none (Contacreast's Melody From Heaven is on Discogs only as Devin Millar's remix of 2015, Electro House): they come after the others."""
+        none (Contacreast's Melody From Heaven is on Discogs only as Devin Millar's remix of 2015, Electro House): they come after the others.
+        `its`: the release its upload is from (upload_release), when that's where Discogs has it: its styles are the record's (DJ Sharpnel's Take Cover is
+        J-Core like his other songs, and Gabber only as a track of Fucking Hardcore Tokyo)."""
         from . import bring
         record = list(dict.fromkeys(([found["genre"]] if found.get("genre") else []) + list(found.get("genre_options") or [])))
         versions = [o for o in found.get("options") or [] if isinstance(o, dict)]
         remixes = bool(versions and all(o.get("remix") for o in versions) and not bring._a_mix(title))
         compiled = remixes or "Compilation" in (found.get("album_why") or "")
+        if its and its.get("styles"):
+            record, remixes, compiled = list(its["styles"]), False, its["compilation"]
         mine = [g for g in (self.history.get(resolve.norm(a)) for a in bring.credit_of(entry)) if g]
         options = list(dict.fromkeys(mine + record if compiled else record + mine))
         if options and (mine or not compiled):
@@ -765,7 +827,7 @@ class Run:
         options = list(dict.fromkeys(guess + record))[:4]
         whence = (f"the genre is a guess from the playlist it came from ({', '.join(names)})" if guess
                   else "the genre is the style of a remix of it on Discogs" if options and remixes
-                  else f"the genre is the style of a compilation it's on ({found.get('album')})" if options else "")
+                  else f"the genre is the style of a compilation it's on ({(its or {}).get('title') or found.get('album')})" if options else "")
         return options, whence
 
     def _list_genres(self):

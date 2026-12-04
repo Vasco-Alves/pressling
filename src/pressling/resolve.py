@@ -219,12 +219,24 @@ def _songs(rel):
     return real, {d.base_title(t["title"]) + (t.get("pos") or "" if _untitled(t["title"]) else "") for t in real}
 
 
+def of_several_artists(rel):
+    """Is a record one of several artists' songs: by Various, or with most of its tracks credited to two or more others than whom it's by?"""
+    whose = {plain(d.clean_name(a.get("name"))) for a in rel.get("artists") or []} - {""}
+    if whose == {"various"}:
+        return True
+    real = [t for t in rel.get("tracklist") or [] if t.get("type") in (None, "track")]
+    others = [names - whose for names in ({plain(d.clean_name(a.get("name"))) for a in t.get("artists") or []} - {""} for t in real)]
+    return 2 * sum(1 for o in others if o) >= len(real) > 0 and len(set().union(*others)) >= 2
+
+
 def album_for(rel, others=()):
     """The album a record gives its songs, and why. `others`: what the record's other pressings say they are, each as Discogs' words for it (["File", "FLAC", "EP"]).
     When more of its pressings say EP or album than say single, it's one: Eli Brown's Believe has three tracks, and only its FLAC says EP; Party Animals' Have
     You Ever Been Mellow? is a single on six pressings and an EP on one. Against a pressing read that says single, one that says nothing counts as what its
     tracks make it (counted_by_tracks): Acidphase's Innocence is an EP, two 12"s of four songs that say nothing against a CD that says Maxi-Single.
-    Otherwise the pressing read decides, and with nothing said there, the count of tracks (a 12" of four songs is an EP, whatever its CD calls itself)."""
+    Otherwise the pressing read decides, and with nothing said there, the count of tracks (a 12" of four songs is an EP, whatever its CD calls itself).
+    A DJ's mix of several artists' songs is a compilation however many tracks it has, though Discogs may only say Mixed: Tano*C Extra, three mix CDs of
+    75 songs, isn't an EP. A song on one may be cut where the mix moves on (curate.dj_mix)."""
     descs = [x for f in rel["formats"] for x in (f.get("desc") or [])]
     said = [descs, *(words or [] for words in others)]
     singles = sum(1 for words in said if any(x in words for x in SINGLE_WORDS))  # (one that says both is a single: Discogs' Single always came first)
@@ -232,6 +244,8 @@ def album_for(rel, others=()):
     real, distinct = _songs(rel)
     if any(x in descs for x in SINGLE_WORDS) and eps <= singles:
         album, why = "", "Discogs says single"
+    elif "Mixed" in descs and "Compilation" not in descs and of_several_artists(rel):
+        album, why = rel["title"], "Discogs says Mixed, a DJ's mix of several artists: a Compilation"
     elif any(x in descs for x in (*ALBUM_WORDS, "Compilation")):  # a compilation says so first, however else it's described ("MP3, Album, Compilation")
         album, why = rel["title"], "Discogs says " + ("Compilation" if "Compilation" in descs else next(x for x in descs if x in ALBUM_WORDS))
     elif eps > singles:
@@ -254,13 +268,14 @@ def album_for(rel, others=()):
 
 def one_script(s, all_latin_too=True):
     """Discogs writes translated titles as 'A = B' ('Cyclick = サイクリック', '危ないベースライン = Bassline Crisis'):
-    keep the Latin-script part, else the first part. With all_latin_too off, 'Love = Pain' stays whole: it may just be the title."""
+    keep the Latin-script part, else the first part. With all_latin_too off, 'Love = Pain' stays whole: it may just be the title.
+    Either way without the space a title can end in on Discogs ("Ibun Denshou A La Carte ")."""
     if " = " not in (s or ""):
-        return s
+        return s.strip() if s else s
     parts = [p.strip() for p in s.split(" = ") if p.strip()]
     latin = [p for p in parts if sum(c.isascii() and c.isalpha() for c in p) >= 0.5 * sum(c.isalpha() for c in p)]
     if not all_latin_too and len(latin) == len(parts):
-        return s
+        return s.strip()
     return (latin or parts)[0]
 
 

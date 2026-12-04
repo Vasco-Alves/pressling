@@ -672,7 +672,8 @@ class CuratingWhatWasBrought(WithDiscogs):
         rows = {r["title"]: r for r in self.log_rows() if r["status"] == "ok" and r["artist"] == "D.A.V.E. The Drummer" and r["title"] != "Other"}
         self.assertEqual(rows["Hydraulix 09 A (Original Mix)"]["year"], "2001", "Discogs has the 12\" of 2001 as Hydraulix 9, with this very track")
         self.assertEqual(rows["Hydraulix 09 B (Original Mix)"]["year"], "2016", "that record doesn't have this one")
-        self.assertTrue(rows["Hydraulix 09 A (Original Mix)"]["discogs"].startswith("https://www.youtube.com/"), "the link stays the upload")
+        self.assertEqual(rows["Hydraulix 09 A (Original Mix)"]["discogs"], "https://www.discogs.com/release/1", "on Discogs as the release its upload is from")
+        self.assertTrue(rows["Hydraulix 09 B (Original Mix)"]["discogs"].startswith("https://www.youtube.com/"), "that record doesn't have this one: the link stays the upload")
 
     def test_a_cut_from_a_djs_mix_waits(self):
         self.fake.add("Underground Resistance", "The Seawolf", [("A", "The Seawolf", "5:50")], styles=("Techno",), year=1992)
