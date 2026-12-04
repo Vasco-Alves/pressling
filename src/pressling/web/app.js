@@ -1383,6 +1383,16 @@ function controls(song, check, after) {
 /* ---------- to check ---------- */
 const inCheckKind = (kind) => (it) => (kind === "needs" ? NEEDS.has(it.c.kind) : kind === "all" ? true : it.c.kind === kind);
 const checkOrder = (a, b) => ORDER.indexOf(a.c.kind) - ORDER.indexOf(b.c.kind) || (b.c.closer || []).length - (a.c.closer || []).length || fold(songName(a.s)).localeCompare(fold(songName(b.s))); // on Double-check, the ones worth a closer look come first
+const checkQueue = (list, also) => [...new Set(list.filter((it) => it.s.id === also || !isDone(it)).map((it) => it.s.id))]; // the songs still to decide, in the list's order, and `also`: a decided one you chose to hear
+/* Playing a song on To check: within the To check queue when that has it (after Listen through these, Next goes on from there), else the songs to
+   decide from that one on. Either way you're listening through: answering the song that's on moves on to the next. */
+function hearOnCheck(id, ids) {
+  S.listen = true;
+  const k = P.label === "To check" ? P.queue.indexOf(id) : -1;
+  if (k >= 0) { P.i = k; loadCurrent(); return; }
+  const from = ids.includes(id) ? ids : [id, ...ids];
+  playQueue(from, from.indexOf(id), "To check");
+}
 function pageCheck(params) {
   if (params.get("quick") === "1") return pageQuick(params);
   const kind = params.get("kind") || "needs", showDone = params.get("done") === "1", items = allItems(), inKind = inCheckKind(kind);
@@ -1398,7 +1408,7 @@ function pageCheck(params) {
     meterFill.style.width = scope.length ? `${(done / scope.length) * 100}%` : "0";
   };
   cards.clear();
-  const queue = () => [...new Set(list.filter((it) => !isDone(it)).map((it) => it.s.id))];
+  const queue = (also) => checkQueue(list, also);
   const box = el("div", { class: "check-list" }), holder = el("div");
   view.replaceChildren(el("div", {},
     el("div", { class: "page-head" }, el("h1", {}, "To check"), counter),
@@ -1414,14 +1424,14 @@ function pageCheck(params) {
     list.length ? box : el("p", { class: "empty" }, Packs.words().empty.check), holder,
     el("p", { class: "hintbar" }, "Your answers are saved as you go. Nothing in your music changes until you press Curate at the top of this page, or ask your AI app to apply them.")));
   paintMeter();
-  lazy(box, list, (it) => itemCard(it, paintMeter), holder);
+  lazy(box, list, (it) => itemCard(it, paintMeter, queue), holder);
 }
 const cards = new Map();
-function itemCard(it, paintMeter) {
+function itemCard(it, paintMeter, queue) {
   const card = el("div", { class: "item has-play", dataset: { song: it.s.id } });
   const paint = (advance) => {
     const k = KINDS[it.c.kind];
-    card.replaceChildren(coverEl(it.s, () => { S.listen = false; playQueue([it.s.id], 0, "To check"); }),
+    card.replaceChildren(coverEl(it.s, () => hearOnCheck(it.s.id, queue ? queue(it.s.id) : [it.s.id])),
       el("div", { class: "item-body" },
         el("button", { class: "item-title", type: "button", onclick: () => openDrawer(it.s.id) }, songName(it.s) || it.s.file),
         el("div", { class: "item-kind" }, it.s.genre ? `${k.one || k.label} · filed under ${it.s.genre}${it.s.year ? `, ${it.s.year}` : ""}` : k.one || k.label),
@@ -1444,9 +1454,9 @@ function pageQuick(params) {
   const order = [...new Set(items.map((it) => it.s.id))], count = el("span", { class: "sub" }), meter = el("div"), card = el("div", { class: "card quick-card" });
   let at = 0;
   function hear() { // only if it's another song: a second question about one song doesn't start it again
-    const id = items[at].s.id, k = P.label === "To check" ? P.queue.indexOf(id) : -1;
+    const id = items[at].s.id;
     if (current() && current().id === id && P.label === "To check") return;
-    if (k >= 0) { P.i = k; loadCurrent(); } else { S.listen = true; playQueue(order, order.indexOf(id), "To check"); }
+    hearOnCheck(id, order);
   }
   function paint() {
     const left = items.filter(open).length, it = items[at];
