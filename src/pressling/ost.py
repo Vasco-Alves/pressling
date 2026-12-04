@@ -140,13 +140,13 @@ def resolve(it, history, library_keys, loose=False):
     same_master = [x for x in results if x.get("master_id") and x.get("master_id") == r.get("master_id")] or [r]
     years = [rv.year_of(x) for x in same_master if rv.year_of(x) < 9999]
     album, album_why = rv.album_for(rel)
-    genre, options, toss, gwhy = rv.pick_genre(same_master, rel, who, history)
+    genre, options, toss, gwhy, tied = rv.pick_genre(same_master, rel, who, history)
     out.update({"release": rel["id"], "master": rel.get("master_id"), "release_title": rel["title"],
                 "discogs": (f"https://www.discogs.com/master/{rel['master_id']}" if rel.get("master_id")
                             else f"https://www.discogs.com/release/{rel['id']}"),
                 "artist": who, "title": t_title, "album": album, "album_why": album_why,
                 "year": min(years) if years else rel.get("year"), "genre": genre, "genre_options": options,
-                "toss_up": toss, "genre_why": gwhy, "folder": "Game OST", "how": "track found on the soundtrack"})
+                "toss_up": toss, "genre_why": gwhy, "genre_tied": tied, "folder": "Game OST", "how": "track found on the soundtrack"})
     if track.get("dur") and rv.secs(track["dur"]):
         diff = round(out["secs"] - rv.secs(track["dur"]))
         out["dur_diff"] = diff

@@ -152,12 +152,24 @@ def clean_name(name):
     return re.sub(r"(?<=\S)\*$", "", re.sub(r"\s\(\d+\)$", "", (name or "").strip()))
 
 
+PART = re.compile(r"(?<!\w)(?:Pt\.?|Part)\s*(\d{1,2}|[IVX]{1,4})(?!\w)", re.I)
+ROMAN = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"]
+
+
 def spellings(title):
     """The ways to search for a title: as it's written, then the way records write it, if that's different. Discogs's search finds
-    "L'Ennemi" but not "L' Ennemi" (how a file name may space it) or "L’Ennemi" (a curly apostrophe), not even with the artist named."""
+    "L'Ennemi" but not "L' Ennemi" (how a file name may space it) or "L’Ennemi" (a curly apostrophe), not even with the artist named.
+    A part of a song is a "Part" in Roman numbers, else in ours: Spotify's "Ayla, Pt. 2" is Ayla's single "Ayla Part II"."""
     title = title or ""
     usual = re.sub(r"(?<![\w'])([^\W\d_])'\s+(?=\w)", r"\1'", re.sub(r"[’‘ʼ`´]", "'", title))  # a one-letter word cut short: "L' Ennemi", not "Rockin' Robin" or "Rock 'N' Roll"
-    return [title] if usual == title else [title, usual]
+    ways = [title, usual]
+    m = PART.search(usual)
+    if m:
+        said = m[1].upper()
+        number = int(said) if said.isdigit() else ROMAN.index(said) if said in ROMAN else 0
+        if 0 < number < len(ROMAN):
+            ways += [usual[:m.start()] + f"Part {ROMAN[number]}" + usual[m.end():], usual[:m.start()] + f"Part {number}" + usual[m.end():]]
+    return list(dict.fromkeys(ways))
 
 
 def cond_artists(arts):

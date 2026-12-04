@@ -315,13 +315,18 @@ def upload_for(song, yt=None):
     return None, ("YouTube's official uploads of that name are another version or another length." if official else "YouTube has no official upload of it.")
 
 
+BARE_CUT = re.compile(r"\s+((?:(?:original|club|radio|extended|vocal|instrumental|dub|single|album|short|long|video|main|full)\s+)+(?:re-?mix|mix|edit|version|cut|rmx|dub))\s*$", re.I)
+
+
 def as_title(name):
     """A title with its version in brackets, the way your library writes one: Spotify's "Song - X Remix" is "Song (X Remix)", and "Song - Extended Version [Remastered]"
-    is "Song (Extended Version) [Remastered]": one bracket inside another reads as a name cut short."""
+    is "Song (Extended Version) [Remastered]": one bracket inside another reads as a name cut short. A cut named with no dash or bracket at the end of a title goes in
+    brackets too: LiL LuLu's "You Are The Sun Club Remix" is "You Are The Sun (Club Remix)"."""
     name = name or ""
     m = spotify.VERSION_TAIL.search(name)
     if not m:
-        return name
+        bare = BARE_CUT.search(name)
+        return name[:bare.start()].rstrip() + f" ({bare[1]})" if bare and name[:bare.start()].strip() else name
     tail = name[m.start():].strip(" -")
     version, more = re.sub(r"\s*[(\[][^)\]]*[)\]]", "", tail).strip(), "".join(f" {x}" for x in re.findall(r"[(\[][^)\]]*[)\]]", tail))
     return name[:m.start()].rstrip() + (f" ({version})" if version else "") + more
@@ -404,11 +409,12 @@ def _one_mix(a, b):
 
 def same_version(track, title):
     """Is a record's track this very song, in this very mix if the title names one? However the mix was cut (Cenith X's Legend B Video Cut is a cut of the
-    record's Legend B. Remix) or spelled (The Pump Panel's Flotation Mix is its Floatation Mix). A remaster is the same recording."""
+    record's Legend B. Remix) or spelled (The Pump Panel's Flotation Mix is its Floatation Mix). A remaster is the same recording. A title that names no mix
+    is the song itself, not someone's remix of it: Contacreast's Melody From Heaven isn't the Devin Millar Remix, the one Discogs has."""
     if _version(released_as(track))[0] != _version(released_as(title))[0]:
         return False
     if not _a_mix(title):
-        return True
+        return not resolve.REMIXED.search(" ".join(re.findall(r"[(\[]([^)\]]*)[)\]]", track)) + " " + " ".join(_version(track)[1]))
     mine, theirs = ({_mix_name(w) for w in _versions(t) if not keys.mastering_only(w)} for t in (title, track))
     return all(any(_one_mix(a, b) for b in theirs) for a in mine) and all(any(_one_mix(a, b) for a in mine) for b in theirs)
 
@@ -447,9 +453,37 @@ def original_year(title, details, found=None, its_release=""):
     return str(min(years)) if years else ""
 
 
+DOWNLOADS_FROM = 2004  # when dance music began to come out as downloads (Beatport opened): an upload dated before that is a reissue's, or a guess
+
+
+def released_earlier(found, entry):
+    """A brought song that goes in as Discogs has it, dated by its official upload when that came out before every record Discogs has of it: 009 Sound System's
+    Dreamscape was released in 2008, and Discogs has it only on a CD of 2009. Only the date kept with it when it was brought counts, only from when songs came out
+    as downloads (an upload of a song of the nineties is dated by its reissue or a guess: Air Liquide's Mind Trip says 1970, Sound Structure's No Limits 1996, a
+    year before its record), and only for the song as it first came out: a mix the record names is as old as the record (Spotify dates Paul van Dyk's For An Angel
+    1994, and its PvD Angel In Heaven Radio Edit is on the record of 1998; Reflekt's Need To Feel Loved is dated 2004, and its Adam K & Soha Vocal Mix came out
+    in 2009). `found` as it was, or with that year."""
+    released = str(((entry or {}).get("upload") or {}).get("released") or "")
+    year = str((found or {}).get("year") or "")
+    if _a_mix((found or {}).get("title") or "") or not (re.match(r"(?:19|20)\d\d", released) and year.isdigit() and DOWNLOADS_FROM <= int(released[:4]) < int(year)):
+        return found
+    return dict(found, year=int(released[:4]), notes=[*(found.get("notes") or []), f"year from its official upload, released {released}"])
+
+
 LABEL_NOTE = re.compile(r"\s*\([^()]*\b(?:records?|recordings|music|label|productions)\b[^()]*\)\s*$", re.I)  # how Spotify tells two artists of one name apart: "Tim Taylor (Missile Records)"
 MIXED_BY = re.compile(r"\b(?:re-?mix|mix|edit|re-?work|version|dub|bootleg|rmx|vip|re-?fix|remake)\b", re.I)
 ALBUM_KIND = re.compile(r"\s+-\s+(?:EP|Single)\s*$", re.I)  # "Senseless - EP": the store's word for the release, not its title
+EDITION = re.compile(r"(?:deluxe|expanded|anniversary)(?:\s+(?:version|edition))?|(?:special|bonus tracks?)\s+(?:version|edition)", re.I)  # (not a "(Special)" of its own)
+LAST_NOTE = re.compile(r"\s*[(\[]([^()\[\]]*)[)\]]\s*$")
+
+
+def store_album(album):
+    """An upload's album without the store's words for the release: "Senseless - EP" is Senseless, and "Behind The Sun (Deluxe Version) (Remastered)" is
+    Chicane's album Behind The Sun."""
+    album = ALBUM_KIND.sub("", str(album or ""))
+    while (m := LAST_NOTE.search(album)) and album[:m.start()].strip() and (keys.mastering_only(m[1]) or EDITION.fullmatch(m[1].strip())):
+        album = album[:m.start()]
+    return album.strip()
 DJ_MIX = re.compile(r"\bDJ[ -]?Mix(?:es|ed)?\b|\bMixed\s+by\b|\(\s*(?:DJ\s+)?Mixed\s*\)|\s[-–]\s+(?:DJ\s+)?Mixed\s*$|\s[-–:]\s+The\s+Mix\s*$"
                     r"|\bContinuous(?:ly)?\s+(?:DJ\s+)?Mix(?:ed)?\b|\bNon-?Stop\s+(?:DJ\s+)?Mix\b|\bMegamix\b", re.I)  # a release that's a DJ's mix, by its name
 
@@ -491,7 +525,7 @@ def official_tags(entry, details, found=None, kind="", spellings=None, its_relea
     written as your library writes it (`spellings`: resolve.artist_spellings): "NOSTRUM" is Nostrum when your library says so. A way your library already
     writes it stays ("REXANTHONY", "DJ ARNE L II"), and so does any other difference: each record prints a name its own way ("Gary D." and "Gary D")."""
     title = as_title(details.get("title") or entry.get("title") or "")
-    album = ALBUM_KIND.sub("", str(details.get("album") or ""))
+    album = store_album(details.get("album"))
     link, cover = entry["url"], f"https://i.ytimg.com/vi/{entry['url'][-11:]}/maxresdefault.jpg"
     if own_record(found, title):
         link, cover = found.get("discogs") or link, found.get("cover_url") or cover

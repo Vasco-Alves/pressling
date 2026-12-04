@@ -565,7 +565,8 @@ class AnApostropheWrittenAnotherWay(WithDiscogs):
         self.fake.add("M.C.D.", "Tempora E.P.", [("A2", "L' Ennemi", LENGTH)], year=1994)  # a record that spaces it the same way
         self.run_it()
         self.assertEqual(self.in_library(), ["Acid/M.C.D. - L' Ennemi.mp3"])
-        self.assertEqual(self.fake.calls, [dict(artist="M.C.D.", track="L' Ennemi"), dict(q="M.C.D. L' Ennemi")])
+        self.assertEqual(self.fake.calls, [dict(artist="M.C.D.", track="L' Ennemi"), dict(artist="M.C.D.", track="L'Ennemi"), dict(q="M.C.D. L' Ennemi")],
+                         "each way of writing it with the artist, then the words alone, and nothing more once it's found")
 
     def test_a_clip_waits_though_the_pressing_it_was_found_on_lists_no_lengths(self):
         """The vinyl lists no lengths and the CD does: without one, the 90-second clip went in as the whole song."""

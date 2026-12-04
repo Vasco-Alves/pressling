@@ -341,9 +341,11 @@ JSON-aware tool: if it stops being valid JSON, the page refuses to save answers 
   their own way: Hardfloor's 2001 remaster has "Lost In The Silverbox", the album of 1993 "Lost In The Silver Box";
   Shaft Punk's promo has "Squat Rock", the record "Squatt Rock". `resolve` reads the record's first regular pressing
   for that track (a letter or two apart, at the same place) and takes its spelling and year, noting "named as on its
-  first pressing". Only a pressing credited to the same artists, with the track within 10 s of the one found: Trope's
-  Amphetamine came out a year before as Drax's (another name of its maker's), and Da Hool's Original Radio Edit is 3:14
-  on the single of 1997 and 3:32 on the one of 2001.
+  first pressing". Only a pressing credited to the same artists, or to them and more (Chicane's Saltwater is Chicane
+  Featuring Maire Brennan's on its records of 1999, Chicane's alone on a US 12" of 2000), with the track within 10 s of
+  the one found: Trope's Amphetamine came out a year before as Drax's (another name of its maker's), and Da Hool's
+  Original Radio Edit is 3:14 on the single of 1997 and 3:32 on the one of 2001. The same cut by another cut's name
+  counts too: a later CD's Original Radio Edit can be the first one's Original Radio Mix.
 - **The song on another record.** When the record found first has no version at the file's length, another record
   found for the song may have it: Nostrum's Baby is 6:18 at most on the Baby remixes CD, and 8:14 on EP 4. Only a
   record from within two years of the first, and no live one (Planet Fuse's Best Of of 2020 has a radio cut of a song
@@ -355,7 +357,9 @@ JSON-aware tool: if it stops being valid JSON, the page refuses to save answers 
   pressings, then on another record. Without it, the file waits, whatever the length.
 - **Remixes filed under an old song.** Hardfloor's edit of Mory Kanté's Yéké Yéké is on the 1995 CD single, which
   Discogs files under the song of 1987. A remix found only on a pressing from years after the record has that
-  pressing's year.
+  pressing's year, and so has one on a release of the record's remixes the year after it (Josh Wink's Dex & Jonesey's
+  Higher Stated Mix is on the '96 Remixes of the record of 1995; The Montini Experience's Timo Maas + Gary D remix is
+  from 1996).
 - **Records of several artists.** When Discogs has a song only on records of several artists, an EP or a single of
   theirs is read before compilations (DJ Mellow-D's Move Your Feet is on the EDM Allstars EP). A brought song found
   only on a compilation goes in from its official upload. Discogs calls some of an artist's own pressings
@@ -374,6 +378,46 @@ JSON-aware tool: if it stops being valid JSON, the page refuses to save answers 
   and only its FLAC says EP: an EP. Party Animals' Have You Ever Been Mellow? is a single on six pressings and an EP on
   one: a single. A 12" that says nothing still goes by its tracks, whatever its CD calls itself.
 - **Styles are per release.** An album listing Hip Hop and Trance doesn't make every track Hip Hop.
+- **A stray style.** A kind of a style only a pressing or two say doesn't take its parent's place: Darude's Feel The
+  Beat is Trance on 29 of its 34 pressings and Hard Trance on 3, so it's Trance (it was UK Garage, which 3 say). One
+  that more say counts its whole family: Rank 1's Breathing is Progressive Trance, not the Breaks of 6 pressings. A
+  brought song goes by your rules' pick too, your library's genre for its artist included (Kai Tracid's Too Many Times
+  is Acid, like his Destructions), and a toss-up is between the styles tied for first.
+- **The song's own record.** Promo samplers, advance copies, bootlegs, acetates and a CD-ROM edition aren't it: a
+  record with a regular pressing is read first (Armin van Buuren's album Imagine, not Imagine (Sampler 2); U96's
+  Club Bizarre, not its interactive CD-ROM), and one the search found only a promo of counts if its master lists a
+  regular pressing (Shaft Punk's Squatt Rock of 1998). Of one year, the record named after the song comes first
+  (Phenomania's single Jayjo, not their 12" He Chilled Out). A song of several artists is looked for first on records,
+  and pressings, that credit them all: Taucher, Torsten Stenzel & York's Atlantis is from 2024, not Taucher's of 1993,
+  and Fine Without You is Armin van Buuren & Jennifer Rene's single, not only his album Imagine. The song's own record
+  from about then comes first all the same: Re-Con & Demand's Like A Rainbow is their single of 2010, though Spotify
+  and their album of 2011 credit Mandy Edge too. A pressing named after the mix, read first, gives the mix its year:
+  Lightforce & KSN's Join Me (Schranz Rework) is from 2025, though Discogs files it under the song of 2000.
+- **A remix on later pressings.** Reflekt's Need To Feel Loved has the Adam K & Soha Vocal Mix only on its pressings
+  of 2009, titled like the forty of 2004 and 2005: when no pressing read lists the mix, a search for that very mix
+  finds the ones that do, and it has their year. An upload's date (often the song's) never comes before a mix the
+  record names: For An Angel's PvD Angel In Heaven Radio Edit is from 1998, though Spotify dates it 1994. Nor does
+  one from before songs came out as downloads (2004): that's a reissue's or a guess (Air Liquide's upload says 1970).
+- **The title a record goes by.** A coloured vinyl can have a title of its own ("The Final Solution EP Incl. 4 Mixes
+  Of MusicMaker"): the album is the main release's title when that has the same songs. Only a title no other
+  pressing has: Yves Deruyter's Rave City is that on six pressings, though its main release, the first 12", says "III".
+  An upload's album loses the store's words for it: "Behind The Sun (Deluxe Version) (Remastered)" is Behind The Sun.
+- **A cut named two ways.** A file's mix that only says how it was cut is the record's cut at the file's length,
+  the vocal one if the file says so, when no pressing lists the file's name for it: Spotify's Radio Vocal Edit of
+  Rank 1's Airwave is the Original Vocal Edit on one pressing (and the Radio Vocal Edit on another). A subtitle in brackets is part of a name, not a mix ("RAMelia (Tribute To Amelia)"), unless the
+  record lists it (Accuface's "Tunnel Trance Force Full Length" is a version), and a part is
+  looked for as records number it ("Ayla, Pt. 2" is "Ayla Part II"). Pressings disagree as well: Greece 2000's radio
+  cut is the Original Radio Mix, Original Radio Edit or Radio Edit depending on the CD, and the first one read wins.
+- **Names as printed.** Credits are as printed ("DJ Mangoo", "Maskara Onda", "Wink" for Josh Wink), and another name
+  ("3 Drives On A Vinyl" for Three Drives) still counts as the artist. The name itself goes in when the print only
+  writes it another way ("Cosmᴉc Gate", "Kamasutra™", "Spect-®"), and when it gives only the name's first word or adds
+  the record's number while the file gives the name: "Armin" for Armin van Buuren, as the person chose for
+  Communication, and "Acidphase III" for Acidphase. A file that names them as printed keeps the print ("Nail", Nail
+  Tolliday's; "Brain 6"). A name your library writes with other capitals goes in its way (Sharon den Adel).
+- **Mixes Discogs names otherwise.** Discogs gives A State Of Trance 550 a subtitle Spotify leaves out ("…: Invasion"),
+  which counts only from the upload's year (Michael Duretto's Evolution: One of 2000 isn't RomancePlanet's EVOLUTION),
+  and ATB's own album Movin' Melodies has one mixed pressing among many: it takes most of an artist's releases of a
+  title saying Mixed for it to be a DJ's mix.
 - **Bare titles.** A file with no artist ("Show Me.mp3", a trance track) matched a 1981 soul single by title alone.
   `resolve` now sends artist-less files to review; never write one from a title-only match.
 - **Compilation names posing as artists.** Three "Goa Syndrome - ..." files were tracks from Cygnetic Records'
