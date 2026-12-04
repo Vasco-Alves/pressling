@@ -555,6 +555,11 @@ kbd { padding: 1px 5px; border-radius: var(--r-xs); background: var(--surface-3)
 .bring-brought .bring-said { color: var(--good); }
 .bring-link { margin-left: auto; }
 .bring-setup a, .bring-all { overflow-wrap: anywhere; }
+.check-tools .links-go { margin-left: auto; }
+.links-text { display: block; width: 100%; min-height: 120px; max-height: 40vh; font-size: 13px; overflow-wrap: anywhere; }
+.links-each { margin-top: 8px; }
+.links-got .bring-said { color: var(--good); }
+.links-failed .bring-said, .links-left .bring-said { color: var(--serious); }
 .hintbar { color: var(--ink-3); font-size: 13px; margin-top: 16px; }
 code { font: 12px ui-monospace, Consolas, monospace; background: var(--surface-2); padding: 1px 5px; border-radius: var(--r-xs); }
 

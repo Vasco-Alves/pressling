@@ -1,0 +1,382 @@
+"""Songs from links: the links you paste, fetched with your own downloader into your downloads for Curate, one song per link.
+Nothing here goes on the web: YouTube's description of a video is a stand-in, and so are the downloaders."""
+import contextlib
+import http.client
+import io
+import json
+import os
+import sys
+import threading
+import time
+import types
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import _no_real_settings  # noqa: E402,E702,F401  first of all: keeps the tests away from your own settings, music and token
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
+from pressling import bring, cli, links, spotify, swap, webapp  # noqa: E402
+from test_apply import Base  # noqa: E402
+from test_webapp import write_mp3  # noqa: E402
+
+IN_A_MIX = "https://youtu.be/Xy12Ab34Cd5?list=RDXy12Ab34Cd5"  # a song played in a YouTube Mix, as a share button gives it
+SONG_A, SONG_B = "https://www.youtube.com/watch?v=abcdefghij0", "https://www.youtube.com/watch?v=klmnopqrst1"
+
+
+class WhichSong(unittest.TestCase):
+    def test_a_youtube_link_is_its_video_whatever_else_it_carries(self):
+        want = ("https://www.youtube.com/watch?v=Xy12Ab34Cd5", "youtube:Xy12Ab34Cd5")
+        for link in (IN_A_MIX, "https://www.youtube.com/watch?v=Xy12Ab34Cd5&list=RDXy12Ab34Cd5&start_radio=1&index=1", "https://music.youtube.com/watch?v=Xy12Ab34Cd5&si=abc",
+                     "https://m.youtube.com/watch?app=desktop&v=Xy12Ab34Cd5&t=42s", "https://youtube.com/shorts/Xy12Ab34Cd5?feature=share",
+                     "https://www.youtube-nocookie.com/embed/Xy12Ab34Cd5", "https://www.youtube.com/live/Xy12Ab34Cd5", "HTTPS://YOUTU.BE/Xy12Ab34Cd5"):
+            self.assertEqual(links.one_song(link), want, link)
+
+    def test_a_whole_playlist_album_or_channel_isnt_one_song(self):
+        for link, said in (("https://www.youtube.com/playlist?list=PL0123456789", "whole playlist"), ("https://www.youtube.com/watch?list=PL0123456789&index=3", "whole playlist"),
+                           ("https://www.youtube.com/@SomeArtist", "channel"), ("https://www.youtube.com/channel/UC0123456789", "channel"),
+                           ("https://www.youtube.com/", "doesn't point at a song"), ("https://youtu.be/short", "doesn't point at a song"),
+                           ("https://soundcloud.com/artist/sets/a-playlist", "whole playlist"), ("https://soundcloud.com/artist", "SoundCloud page"),
+                           ("https://soundcloud.com/artist/tracks", "SoundCloud page"), ("https://artist.bandcamp.com/album/an-album", "whole album"),
+                           ("https://artist.bandcamp.com/", "artist's page"), ("ftp://example.com/song.mp3", "isn't a web link"), ("a song", "isn't a web link")):
+            with self.assertRaises(links.NotASong, msg=link) as caught:
+                links.one_song(link)
+            self.assertIn(said, str(caught.exception), link)
+
+    def test_other_sites_one_song_each(self):
+        self.assertEqual(links.one_song("https://soundcloud.com/artist/a-track?in=artist/sets/x&utm_source=clipboard"), ("https://soundcloud.com/artist/a-track", "soundcloud:artist/a-track"))
+        self.assertEqual(links.one_song("https://soundcloud.com/artist/a-track/s-AbC123")[0], "https://soundcloud.com/artist/a-track/s-AbC123", "a private song's link keeps its secret part")
+        self.assertEqual(links.one_song("https://artist.bandcamp.com/track/a-track?from=fanpub"), ("https://artist.bandcamp.com/track/a-track", "bandcamp:artist.bandcamp.com/track/a-track"))
+        self.assertEqual(links.one_song("https://example.com/music/song?id=7#comments"), ("https://example.com/music/song?id=7", "link:https://example.com/music/song?id=7"),
+                         "a site Pressling doesn't know: the link as it is, for your downloader")
+
+    def test_the_links_in_what_was_pasted(self):
+        text = f"""A Song: {IN_A_MIX},
+        (https://www.youtube.com/watch?v=abcdefghij0)
+        **www.youtube.com/watch?v=klmnopqrst1** and soundcloud.com/artist/a-track.
+        https://en.wikipedia.org/wiki/Trance_(music)
+        {IN_A_MIX}"""
+        self.assertEqual(links.find_links(text), [IN_A_MIX, SONG_A, SONG_B, "https://soundcloud.com/artist/a-track", "https://en.wikipedia.org/wiki/Trance_(music)"])
+        self.assertEqual(links.find_links("Polaris Dream, by Rexanthony"), [])
+
+    def test_each_song_once_and_what_was_left_out_says_why(self):
+        todo, left = links.plan(f"{IN_A_MIX} https://www.youtube.com/watch?v=Xy12Ab34Cd5 https://www.youtube.com/playlist?list=PL1")
+        self.assertEqual(todo, [("https://www.youtube.com/watch?v=Xy12Ab34Cd5", "youtube:Xy12Ab34Cd5")], "two links to one song: fetched once")
+        self.assertEqual([(e["link"], e["state"]) for e in left], [("https://www.youtube.com/playlist?list=PL1", "left")])
+        self.assertIn("whole playlist", left[0]["said"])
+
+    def test_the_name_curate_reads(self):
+        self.assertEqual(links.name_for("Polaris Dream", "Rexanthony - Topic"), "Rexanthony - Polaris Dream", "an official upload: its channel is named after the artist")
+        self.assertEqual(links.name_for("Rexanthony - Polaris Dream [HQ]", "Rave Uploads"), "Rexanthony - Polaris Dream [HQ]")
+        self.assertEqual(links.name_for("Polaris Dream", "Rave Uploads"), "Polaris Dream", "an uploader's name is never taken for the artist")
+        self.assertEqual(links.name_for("AC/DC - Thunderstruck", ""), "AC-DC - Thunderstruck")
+        self.assertEqual(links.name_for("", "", got=os.path.join("w", "Kai Tracid - Life Is Too Short.mp3"), key="youtube:abcdefghij0"), "Kai Tracid - Life Is Too Short",
+                         "no title to go by: the name your downloader gave it")
+        self.assertEqual(links.name_for("", "", got="", key="youtube:abcdefghij0"), "abcdefghij0", "with nothing else, the video's id")
+        self.assertLessEqual(len(links.name_for("Long " * 80, "")), bring.LONGEST_NAME)
+
+
+class TheCommandLine(unittest.TestCase):
+    def test_a_link_a_command_line_could_misread_needs_quotes_round_it(self):
+        with mock.patch.object(swap.os, "name", "nt"), self.assertRaises(swap.Fail) as caught:
+            swap.fetch("https://example.com/song?id=7&x=1", "folder", "command", "download.bat {url} {folder}")
+        self.assertIn("Put quotes around {url}", str(caught.exception))
+
+    def test_with_quotes_round_it_the_link_goes_to_your_downloader(self):
+        with mock.patch.object(swap.os, "name", "nt"), mock.patch.object(swap.fp, "run_or_give_up", return_value=("", "")) as ran, self.assertRaises(swap.Fail) as caught:
+            swap.fetch("https://example.com/song?id=7&x=1", os.path.dirname(os.path.abspath(__file__)) + "/no such folder", "command", 'download.bat "{url}" "{folder}"')
+        self.assertIn('"https://example.com/song?id=7&x=1"', ran.call_args[0][0])
+        self.assertIn("no song came back", str(caught.exception))
+
+    def test_the_links_of_songs_never_need_it(self):
+        for link in (IN_A_MIX, "https://soundcloud.com/artist/a-track?in=artist/sets/x&utm_source=clipboard", "https://artist.bandcamp.com/track/a-track?from=fanpub&x=1"):
+            self.assertFalse(swap.CMD_READS.intersection(links.one_song(link)[0]), link)
+
+
+class Getting(Base):
+    def setUp(self):
+        super().setUp()
+        self.paths = webapp.app_paths()
+        self.fetched = []
+        self.titles = {SONG_A: ("Life Is Too Short", "Kai Tracid - Topic"), SONG_B: ("ASYS - Deeper [HQ]", "Rave Uploads")}
+
+    def fetch(self, url, folder, how, command, stopping=None):
+        self.fetched.append(url)
+        return write_mp3(os.path.join(folder, f"{url[-11:]}.mp3"), frames=40, title="", artist="", album="", genre="")
+
+    def look(self, link, key):
+        return self.titles.get(link, ("", ""))
+
+    def get(self, *texts, **how):
+        todo, _ = links.plan(" ".join(texts))
+        return links.get(self.paths, todo, "command", "x", fetch=how.pop("fetch", self.fetch), look=how.pop("look", self.look), pause=0, **how)
+
+    def downloads(self):
+        return sorted(os.listdir(self.inbox))
+
+    def record(self):
+        return links.read_record(self.paths)
+
+    @staticmethod
+    def states(result):
+        return [(e["name"], e["state"]) for e in result["each"]]
+
+    def test_each_song_lands_in_your_downloads_under_its_videos_name(self):
+        result = self.get(SONG_A, SONG_B)
+        self.assertEqual(self.states(result), [("Kai Tracid - Life Is Too Short", "got"), ("ASYS - Deeper [HQ]", "got")])
+        self.assertEqual(self.downloads(), ["ASYS - Deeper [HQ].mp3", "Kai Tracid - Life Is Too Short.mp3"])
+        kept = self.record()["youtube:abcdefghij0"]
+        self.assertEqual((kept["state"], kept["link"], kept["file"]), ("fetched", SONG_A, os.path.join(self.inbox, "Kai Tracid - Life Is Too Short.mp3")))
+        self.assertEqual((kept["title"], kept["channel"]), ("Life Is Too Short", "Kai Tracid - Topic"))
+        self.assertIn("Got 2 songs into Downloads: press Curate to check them.", links.said(result, "Downloads"))
+
+    def test_a_link_from_inside_a_playlist_fetches_only_its_song(self):
+        self.get("https://www.youtube.com/watch?v=abcdefghij0&list=RDabcdefghij0&start_radio=1")
+        self.assertEqual(self.fetched, [SONG_A], "your downloader is given the song's own link, with no playlist on it")
+
+    def test_a_link_fetched_before_isnt_fetched_again(self):
+        self.get(SONG_A)
+        self.fetched.clear()
+        os.remove(os.path.join(self.inbox, "Kai Tracid - Life Is Too Short.mp3"))  # Curate took it in, or you set it aside
+        result = self.get("https://youtu.be/abcdefghij0?si=share")
+        self.assertEqual((self.states(result), self.fetched), ([("Kai Tracid - Life Is Too Short", "had")], []))
+        self.assertIn("Fetched before, on ", result["each"][0]["said"])
+        self.assertEqual(links.said(result), "Nothing new was fetched. You had 1 already.")
+        self.assertEqual(self.states(self.get(SONG_A, again=True)), [("Kai Tracid - Life Is Too Short", "got")], "unless you ask for it again")
+
+    def test_a_song_brought_from_spotify_from_that_very_upload_isnt_fetched_again(self):
+        bring._write_record(self.paths, {"spotifytrack0": dict(state="brought", name="Kai Tracid - Life Is Too Short", url=SONG_A, at="2026-11-30")})
+        result = self.get("https://music.youtube.com/watch?v=abcdefghij0")
+        self.assertEqual((result["each"][0]["said"], self.fetched), ("Brought from Spotify before, as Kai Tracid - Life Is Too Short", []))
+
+    def test_a_link_that_brings_back_several_songs_leaves_none(self):
+        def a_playlist(url, folder, how, command, stopping=None):
+            for n in range(3):
+                write_mp3(os.path.join(folder, f"song{n}.mp3"), frames=40, title="", artist="", album="", genre="")
+            return os.path.join(folder, "song2.mp3")
+
+        with mock.patch.object(bring, "_secs", side_effect=lambda p: 200.0 + 60 * int(p[-5])):
+            result = self.get(SONG_A, fetch=a_playlist)
+        self.assertEqual(result["each"][0]["state"], "failed")
+        self.assertIn("brought back 3 songs, so none were kept", result["each"][0]["said"])
+        self.assertEqual(self.downloads(), [])
+
+    def test_the_file_a_downloader_fetched_beside_the_one_it_made_is_the_same_song(self):
+        def converted(url, folder, how, command, stopping=None):
+            write_mp3(os.path.join(folder, "abcdefghij0.webm"), frames=40)
+            return write_mp3(os.path.join(folder, "abcdefghij0.mp3"), frames=40, title="", artist="", album="", genre="")
+
+        with mock.patch.object(bring, "_secs", return_value=461.0):
+            result = self.get(SONG_A, fetch=converted)
+        self.assertEqual(self.states(result), [("Kai Tracid - Life Is Too Short", "got")])
+        self.assertEqual(self.downloads(), ["Kai Tracid - Life Is Too Short.mp3"])
+
+    def test_with_no_title_to_go_by_it_keeps_your_downloaders_name(self):
+        def named(url, folder, how, command, stopping=None):
+            return write_mp3(os.path.join(folder, "Kai Tracid - Life Is Too Short (Original Mix).mp3"), frames=40, title="", artist="", album="", genre="")
+
+        self.get(SONG_A, fetch=named, look=lambda link, key: ("", ""))
+        self.assertEqual(self.downloads(), ["Kai Tracid - Life Is Too Short (Original Mix).mp3"])
+
+    def test_a_song_of_that_name_and_length_in_your_downloads_is_taken_to_be_it(self):
+        write_mp3(os.path.join(self.inbox, "Kai Tracid - Life Is Too Short.mp3"), title="", artist="")
+        with mock.patch.object(bring, "_secs", return_value=461.0):
+            result = self.get(SONG_A)
+        self.assertEqual(result["each"][0]["said"], "In your downloads already, as Kai Tracid - Life Is Too Short")
+        self.assertEqual(self.downloads(), ["Kai Tracid - Life Is Too Short.mp3"])
+
+    def test_one_of_that_name_and_another_length_isnt_saved_over(self):
+        mine = write_mp3(os.path.join(self.inbox, "Kai Tracid - Life Is Too Short.mp3"), title="", artist="")
+        with open(mine, "rb") as f:
+            before = f.read()
+        with mock.patch.object(bring, "_secs", side_effect=lambda p: 210.0 if p == mine else 461.0):
+            result = self.get(SONG_A)
+        self.assertIn("Another song called Kai Tracid - Life Is Too Short is in your downloads already, 3:30 long", result["each"][0]["said"])
+        with open(mine, "rb") as f:
+            self.assertEqual(f.read(), before)
+
+    def test_a_download_that_fails_is_noted_and_tried_again_next_time(self):
+        def fails_once(url, folder, how, command, stopping=None):
+            if not self.fetched:
+                self.fetched.append(url)
+                raise swap.Fail("The download didn't finish: HTTP Error 403")
+            return self.fetch(url, folder, how, command)
+
+        result = self.get(SONG_A, SONG_B, fetch=fails_once)
+        self.assertEqual([e["state"] for e in result["each"]], ["failed", "got"])
+        self.assertEqual(self.record()["youtube:abcdefghij0"]["state"], "failed")
+        self.assertIn("1 couldn't be fetched, and can be tried again.", links.said(result))
+        self.assertEqual(self.states(self.get(SONG_A, SONG_B)), [("Kai Tracid - Life Is Too Short", "got"), ("ASYS - Deeper [HQ]", "had")])
+
+    def test_three_failures_in_a_row_stop_it(self):
+        def broken(url, folder, how, command, stopping=None):
+            self.fetched.append(url)
+            raise swap.Fail("The downloader couldn't be started: no such file")
+
+        result = self.get(*(f"https://youtu.be/song{n:07d}" for n in range(5)), fetch=broken)
+        self.assertEqual(len(self.fetched), links.GIVE_UP_AFTER)
+        self.assertIn("3 times in a row", result["said"])
+
+    def test_stop_finishes_the_song_in_hand(self):
+        stopping = threading.Event()
+
+        def fetch(url, folder, how, command, stop=None):
+            stopping.set()  # pressed while this one comes in
+            return self.fetch(url, folder, how, command)
+
+        result = self.get(SONG_A, SONG_B, fetch=fetch, stopping=stopping)
+        self.assertEqual((self.states(result), result["stopped"]), ([("Kai Tracid - Life Is Too Short", "got")], True))
+
+    def test_nothing_half_written_is_left_in_your_downloads(self):
+        with mock.patch("shutil.copyfile", side_effect=OSError(28, "No space left on device")):
+            result = self.get(SONG_A)
+        self.assertEqual((result["each"][0]["state"], self.downloads()), ("failed", []))
+        self.assertIn("No space left", self.record()["youtube:abcdefghij0"]["why"])
+
+    def test_a_list_that_cant_be_opened_stops_it_before_anything_is_fetched(self):
+        with mock.patch.object(spotify, "_load", return_value=None):
+            with self.assertRaises(bring.Stop):
+                self.get(SONG_A)
+        self.assertEqual(self.fetched, [])
+
+
+class FromThePage(Base):
+    def setUp(self):
+        super().setUp()
+        self.collection = webapp.Collection(webapp.app_paths())
+        self.collection.refresh()
+        self.server = types.SimpleNamespace(collection=self.collection, links_lock=threading.Lock(), links_state=None, links_stop=None)
+        script = os.path.join(self.root, "downloader.py")
+        source = write_mp3(os.path.join(self.root, "fetched.mp3"), frames=40, title="", artist="", album="", genre="")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(f"import shutil, sys\nshutil.copy({source!r}, sys.argv[1])\n")
+        self.command = f'"{sys.executable}" "{script}" "{{folder}}" "{{url}}"'
+        for patcher in (mock.patch.object(links, "about", return_value=("Life Is Too Short", "Kai Tracid - Topic")), mock.patch.object(links, "PAUSE_S", 0)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def wait(self):
+        until = time.monotonic() + 60
+        while time.monotonic() < until:
+            st = links.status(self.server)
+            if not st["running"]:
+                return st
+            time.sleep(0.05)
+        self.fail("it never finished")
+
+    def test_the_links_pasted_are_fetched_in_the_background(self):
+        self.assertIsNone(swap.save_setting({"fetch": "command", "command": self.command}))
+        answer = links.start(self.server, f"{IN_A_MIX}\nhttps://www.youtube.com/playlist?list=PL0123456789\n")
+        self.assertEqual((answer.get("started"), answer.get("total"), answer.get("left")), (True, 1, 1))
+        st = self.wait()
+        self.assertEqual(st["failed"], "")
+        self.assertEqual(st["said"], "Got 1 song into Downloads: press Curate to check it. 1 link was left out.")
+        self.assertEqual([e["state"] for e in st["each"]], ["left", "got"], "what was left out, and why, is listed too")
+        self.assertEqual(os.listdir(self.inbox), ["Kai Tracid - Life Is Too Short.mp3"])
+        self.assertTrue(self.server.links_lock.acquire(blocking=False), "and it can run again")
+        self.server.links_lock.release()
+
+    def test_with_no_way_to_fetch_it_says_where_to_choose(self):
+        answer = links.start(self.server, IN_A_MIX)
+        self.assertIn("Settings", answer["error"])
+        self.assertTrue(answer["settings"])
+
+    def test_what_isnt_a_song_link_is_said_before_anything_starts(self):
+        self.assertIsNone(swap.save_setting({"fetch": "command", "command": self.command}))
+        self.assertIn("There are no links in that", links.start(self.server, "Polaris Dream")["error"])
+        self.assertEqual(links.start(self.server, "https://www.youtube.com/playlist?list=PL0123456789")["error"], links.PLAYLIST)
+        self.assertIn("None of those links is one song's. The first: That's a channel", links.start(self.server, "https://www.youtube.com/@a https://www.youtube.com/@b")["error"])
+        many = " ".join(f"https://youtu.be/song{n:07d}" for n in range(links.MOST_LINKS + 1))
+        self.assertIn(f"Paste at most {links.MOST_LINKS} at a time", links.start(self.server, many)["error"])
+        self.assertIsNone(self.server.links_state, "nothing started")
+
+    def test_one_at_a_time(self):
+        self.assertIsNone(swap.save_setting({"fetch": "command", "command": self.command}))
+        with self.server.links_lock:
+            self.assertIn("being fetched from links already", links.start(self.server, IN_A_MIX)["error"])
+
+    def test_closing_the_app_stops_it_after_the_song_in_hand(self):
+        slow = os.path.join(self.root, "slow.py")
+        with open(slow, "w", encoding="utf-8") as f:
+            f.write("import time\ntime.sleep(60)\n")
+        self.assertIsNone(swap.save_setting({"fetch": "command", "command": f'"{sys.executable}" "{slow}" "{{folder}}" "{{url}}"'}))
+        self.assertTrue(links.start(self.server, IN_A_MIX).get("started"))
+        time.sleep(0.5)  # the download is under way
+        started = time.monotonic()
+        webapp._finish_jobs(self.server, 20)
+        self.assertLess(time.monotonic() - started, 10, "it didn't wait out the download")
+        self.assertFalse(self.wait()["running"])
+        self.assertEqual(os.listdir(self.inbox), [], "nothing half done")
+
+
+class ThroughTheApp(Base):
+    """The page's own requests, to the app itself."""
+
+    def setUp(self):
+        super().setUp()
+        self.server = webapp.Server(("127.0.0.1", 0), webapp.Handler)
+        self.port = self.server.server_address[1]
+        self.server.collection, self.server.hosts = webapp.Collection(webapp.app_paths()), {f"127.0.0.1:{self.port}"}
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def ask(self, method, path, body=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.request(method, path, body=body, headers={"Host": f"127.0.0.1:{self.port}", "Content-Type": "application/json"})
+        r = c.getresponse()
+        data = json.loads(r.read() or b"{}")
+        c.close()
+        return r.status, data
+
+    def test_the_page_follows_a_run(self):
+        status, everything = self.ask("GET", "/api/all")
+        self.assertEqual(status, 200)
+        self.assertFalse(everything["meta"]["links"]["running"])
+        self.assertEqual(self.ask("GET", "/api/links")[1]["each"], [])
+        status, answer = self.ask("POST", "/api/links/start", json.dumps(dict(text=IN_A_MIX)))
+        self.assertEqual((status, answer.get("settings")), (400, True), "with no downloader chosen it says where to choose one")
+        self.assertEqual(self.ask("POST", "/api/links/stop", "{}"), (200, dict(ok=True)))
+
+    def test_only_from_this_computer(self):
+        self.assertIn("/api/links/start", webapp.PC_ONLY)
+        self.assertIn("/api/links/stop", webapp.PC_ONLY)
+
+
+class TheCommand(Base):
+    def run_cli(self, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli.main(["--config", self.cfg, "get", *args])
+        return code, out.getvalue()
+
+    def test_a_dry_run_says_what_each_link_is(self):
+        with mock.patch.object(links, "about", return_value=("Polaris Dream", "Rexanthony - Topic")):
+            code, said = self.run_cli(IN_A_MIX, "https://www.youtube.com/@SomeArtist", "--dry-run")
+        self.assertEqual(code, 0, said)
+        self.assertIn("left out: https://www.youtube.com/@SomeArtist: That's a channel, not a song.", said)
+        self.assertIn("https://www.youtube.com/watch?v=Xy12Ab34Cd5: would be saved as Rexanthony - Polaris Dream", said)
+        self.assertEqual(os.listdir(self.inbox), [])
+
+    def test_getting_them_from_a_file_of_links(self):
+        script = os.path.join(self.root, "downloader.py")
+        source = write_mp3(os.path.join(self.root, "fetched.mp3"), frames=40, title="", artist="", album="", genre="")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(f"import shutil, sys\nshutil.copy({source!r}, sys.argv[1])\n")
+        self.assertIsNone(swap.save_setting({"fetch": "command", "command": f'"{sys.executable}" "{script}" "{{folder}}" "{{url}}"'}))
+        listed = os.path.join(self.root, "links.txt")
+        with open(listed, "w", encoding="utf-8") as f:
+            f.write(f"A Song\n{IN_A_MIX}\n")
+        with mock.patch.object(links, "about", return_value=("A Song", "Rave Uploads")):
+            code, said = self.run_cli("--from", listed)
+        self.assertEqual(code, 0, said)
+        self.assertIn("got: A Song", said)
+        self.assertIn("Got 1 song into Downloads: press Curate to check it.", said)
+        self.assertEqual(os.listdir(self.inbox), ["A Song.mp3"])
+
+    def test_with_no_links(self):
+        code, said = self.run_cli()
+        self.assertEqual(code, 1)
+        self.assertIn("No links given", said)
+
+
+if __name__ == "__main__":
+    unittest.main()

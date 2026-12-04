@@ -28,10 +28,11 @@ reading results, spotting wrong matches, choosing which check to run next, and t
 5. **Be a good API citizen.** Discogs: about 60 requests/min with a token (the client throttles and caches).
    MusicBrainz: 1 request/s and a descriptive User-Agent. VGMdb blocks automated access: never try to get
    around security checks or CAPTCHAs; ask the person instead.
-6. **Nothing fetched is kept (but a better copy the person said yes to), and a better copy never replaces a song by itself.** `pressling better`, `pressling videos` and a link given to
+6. **Nothing fetched to compare is kept, and a better copy never replaces a song by itself.** `pressling better`, `pressling videos` and a link given to
    `pressling same` or `drift` fetch audio only to compare it, with yt-dlp, which is optional, and delete it straight after. While it exists
-   it's untrusted data in `[paths] work`: never execute anything from it. This toolkit doesn't download music for people to keep. What you
-   find goes to the person: see **Better copies**.
+   it's untrusted data in `[paths] work`: never execute anything from it. Songs are fetched to keep only with the downloader the person set
+   under Settings → Better copies, and only what they asked for: a better copy they said yes to, a playlist they asked to bring (**Bring to
+   local**), or the links they gave (**Songs from links**). What you find goes to the person: see **Better copies**.
 7. **Look before you write.** Check covers visually (contact sheet) and spot-check decisions against the
    person's existing tags. The writer re-reads every file it writes (tags, audio bytes, cover) — read its output.
 
@@ -94,6 +95,7 @@ separate Python, set `[ytdlp] python`.
 - "Open my library": `pressling serve`, in the background.
 - "Apply my answers": see **The browser app**.
 - "Bring my <playlist> to local": see **Bring to local**.
+- "Get these songs" with links: see **Songs from links**.
 
 ## The workflow
 
@@ -222,6 +224,23 @@ The songs in the person's Spotify playlists that they don't have as files can be
   - A name Discogs spells otherwise (a remastered mix, say) can be written again in the record's words, as long as the fingerprint matches its video.
   - The genre is a guess when the notes say "the genre is a guess from the playlist it came from": the person picks it on the page. A compilation's styles are its own, not the song's, so they come after the artist's genre in the library and the playlist's (Gusted's Jet Plane is Dance-pop only on Techno Rave 2023).
   - A song whose official upload is from a DJ's mix (by its name, "Continuous DJ Mix", "- The Mix", "Mixed by", or because Discogs calls a release of that title Mixed) waits on To check, unless its record has the song at that length: it's cut where the mix moves on (Underground Resistance's The Seawolf is 2:14 on Nocturbulous Behavior - The Mix, 5:50 on its record). The full version is usually what's wanted; ask.
+
+## Songs from links
+
+The person can paste links to songs on To check (**Get songs from links**) or give them to you. `pressling get LINK ...` (or `--from FILE`, a text
+file with links in it) fetches each link's song with the downloader set under **Settings → Better copies** into their first downloads folder, one at a
+time. Then run `pressling curate` and do everything under **After Curate**, as for any download.
+
+- One song per link. A link from inside a playlist or a YouTube Mix (`list=`, `start_radio=`) fetches only the song it points at, and a link to a
+  whole playlist, album, channel or profile is left out, with the reason. A link that still brings back several songs keeps none of them.
+- A song is saved under its video's title, and an official upload's "- Topic" channel adds the artist ("Rexanthony - Polaris Dream"). With no
+  title to go by (a video YouTube won't describe), it keeps the name the downloader gave it. Curate reads past the rest ("[HQ]", uploader junk).
+- Each song is fetched once: `fetched.json`, next to the log, remembers it by the song its link points at (its `file` and `link`), and a song
+  brought from Spotify from that very upload counts too. `--again` fetches it anyway; `--dry-run` only says which song each link is and what
+  it would be called.
+- Unlike **Bring to local**, a link can be anything the person chose: a fan upload, sped up, cut or another mix. Curate and your checks decide
+  whether it goes in, as for any download: compare it with the record (`videos`, `same`) and hold it back when it isn't the version it says it is.
+- Fetch only what the person asked for, and ask before a long list: each song takes about half a minute.
 
 ## The browser app
 

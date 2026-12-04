@@ -1404,11 +1404,13 @@ function pageCheck(params) {
     el("div", { class: "page-head" }, el("h1", {}, "To check"), counter),
     el("div", { class: "meter" }, meterFill),
     curateBar(false, true),
+    linksBar(),
     el("div", { class: "pills" }, pill("needs", "Needs you", (it) => NEEDS.has(it.c.kind)), ORDER.map((k) => pill(k, KINDS[k].label, (it) => it.c.kind === k))),
     el("div", { class: "check-tools" },
       list.length ? el("button", { class: "btn small", type: "button", onclick: () => { S.listen = true; const q = queue(); if (q.length) playQueue(q, 0, "To check"); } }, icon("play", 14), "Listen through these") : null,
       queue().length ? el("a", { class: "btn small", href: `#/check?${q2({ kind: kind === "needs" ? "" : kind, quick: "1" })}`, title: "One song at a time, answered from the keyboard" }, icon("ears", 14), "Quick mode") : null,
-      el("label", {}, el("input", { type: "checkbox", checked: showDone, onchange: (e) => { location.hash = link(kind, e.target.checked); } }), "Show what's decided")),
+      el("label", {}, el("input", { type: "checkbox", checked: showDone, onchange: (e) => { location.hash = link(kind, e.target.checked); } }), "Show what's decided"),
+      el("button", { class: "btn small links-go", type: "button", onclick: askLinks }, icon("import", 14), "Get songs from links")),
     list.length ? box : el("p", { class: "empty" }, Packs.words().empty.check), holder,
     el("p", { class: "hintbar" }, "Your answers are saved as you go. Nothing in your music changes until you press Curate at the top of this page, or ask your AI app to apply them.")));
   paintMeter();
@@ -1996,6 +1998,84 @@ function watchCurate() {
   curateTimer = setTimeout(tick, 400);
 }
 
+/* ---------- songs from links: pasted on To check, fetched with your downloader into your downloads, for Curate ---------- */
+let linksTimer = null, linksHidden = ""; // the run being watched; the last run's words, once you've hidden them
+const linksBars = new WeakMap(); // the bar of the run in each box, for as long as the run lasts
+const linksHead = (j) => `Getting song ${fmt(Math.min(j.done + 1, j.total))} of ${fmt(j.total)}`;
+function paintLinks(box) {
+  const j = S.meta.links || {};
+  if (j.running) {
+    let bar = linksBars.get(box);
+    if (!bar) { bar = runBar("/api/links/stop"); linksBars.set(box, bar); box.replaceChildren(...bar.nodes); }
+    box.hidden = false;
+    bar.show(linksHead(j), j.name || "Starting…", j.total ? j.done / j.total : 0, j.stopping);
+    watchLinks();
+    return;
+  }
+  linksBars.delete(box);
+  const said = j.failed || j.said || "", each = j.each || [];
+  box.hidden = !said || said === linksHidden;
+  if (box.hidden) { box.replaceChildren(); return; }
+  box.replaceChildren(
+    el("div", { class: "curate-head" },
+      el("div", { class: "grow" }, el("h2", {}, "Songs from links"), el("div", { class: "note" }, said)),
+      el("button", { class: "linkish", type: "button", onclick: () => { linksHidden = said; paintLinks(box); } }, "Hide")),
+    each.length ? el("details", { class: "twin links-each", open: each.some((e) => e.state === "failed" || e.state === "left") }, el("summary", {}, "What became of each link"),
+      el("ul", { class: "bring-list" }, each.map((e) => el("li", { class: `links-${e.state}` },
+        el("span", { class: "bring-name" }, e.name || e.link),
+        el("a", { class: "fact-link bring-link", href: e.link, target: "_blank", rel: "noreferrer noopener" }, "Its link"),
+        e.said ? el("span", { class: "bring-said" }, e.said) : null)))) : null);
+}
+function linksBar() {
+  if (!S.meta.links) return null;
+  const box = el("div", { class: "card curate-bar links-bar", id: "links-bar" });
+  paintLinks(box);
+  return box;
+}
+function repaintLinks() { const box = $("#links-bar"); if (box) paintLinks(box); }
+function askLinks() {
+  modal("Get songs from links", (box) => {
+    const ready = Boolean(S.meta.fetch), said = el("p", { class: "modal-said", role: "alert" });
+    const text = el("textarea", { class: "links-text", rows: 6, spellcheck: "false", autocomplete: "off", placeholder: "Paste links here, one per line", "aria-label": "Links to songs" });
+    const go = el("button", { class: "btn primary small", type: "button", disabled: !ready, onclick: async () => {
+      if (!text.value.trim()) return text.focus();
+      go.disabled = true;
+      go.textContent = "Starting…";
+      const r = await post("/api/links/start", { text: text.value });
+      if (r.error) { go.disabled = false; go.textContent = "Get them"; said.textContent = r.error; return; }
+      box.close();
+      linksHidden = "";
+      S.meta.links = { running: true, stopping: false, done: 0, total: r.total, name: "", failed: "", said: "", each: [] };
+      if ($("#links-bar")) repaintLinks(); else location.hash = "#/check";
+      watchLinks();
+    } }, "Get them");
+    text.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) go.click(); });
+    setTimeout(() => text.focus(), 0);
+    return [el("p", { class: "note" }, "Links to songs on YouTube, SoundCloud or any site your downloader can fetch from. Pressling fetches them with your downloader into your downloads folder, one at a time. Then press Curate: what it can check goes into your library, and the rest waits here."),
+      ready ? null : el("p", { class: "note bring-setup" }, "First choose how Pressling fetches songs: ", el("a", { href: "#/settings", onclick: () => box.close() }, "Settings"), ", under Better copies."),
+      text,
+      el("p", { class: "note" }, "One song per link: a link from inside a playlist or a YouTube Mix gets only the song it points at, and a whole playlist or channel isn't fetched."),
+      said,
+      el("div", { class: "modal-go" }, el("button", { class: "linkish", type: "button", onclick: () => box.close() }, "Cancel"), go)];
+  });
+}
+function watchLinks() {
+  if (linksTimer) return;
+  let missed = 0;
+  const tick = async () => {
+    const j = await fetch("/api/links", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (!j) { linksTimer = ++missed < 20 ? setTimeout(tick, 3000) : null; return; } // no answer: it asks again for a minute before it takes the app to be gone
+    missed = 0;
+    S.meta.links = j;
+    repaintLinks();
+    if (j.running) { linksTimer = setTimeout(tick, 1500); return; }
+    linksTimer = null;
+    toast(j.failed || j.said || "Done.");
+    if (await safeLoad()) route(); // the songs fetched are new downloads, for Curate
+  };
+  linksTimer = setTimeout(tick, 800);
+}
+
 /* ---------- progress ---------- */
 const WHY_WAITING = [ // the reasons Curate and the lookup give, in the groups the chart shows
   [/\bdamaged\b/i, "Damaged file"], [/wasn't looked up/i, "Mixes, nightcore and the like"], [/longer|shorter/i, "Length doesn't match"], [/file says|only lists/i, "Mix name doesn't match"],
@@ -2286,7 +2366,7 @@ function betterSetting() { // how Use found version fetches a better copy: nobod
       toast("Saved.");
     } }, "Save");
     box.replaceChildren(el("div", { class: "card better-setting" }, el("h2", {}, "Better copies"),
-      el("p", { class: "note" }, "When you press Use found version on To check, Pressling can fetch the better copy itself, check that it's the same recording as yours, and swap it in. Your old copy goes to the Set aside folder. Bring to local, under Playlists, fetches songs the same way."),
+      el("p", { class: "note" }, "When you press Use found version on To check, Pressling can fetch the better copy itself, check that it's the same recording as yours, and swap it in. Your old copy goes to the Set aside folder. Bring to local, under Playlists, and Get songs from links, on To check, fetch songs the same way."),
       el("label", { class: "better-with" }, el("span", {}, "Fetch them with"), choice), own, save));
   });
   return box;

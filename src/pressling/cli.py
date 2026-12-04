@@ -145,6 +145,11 @@ def main(argv=None, prog="pressling"):
         (["--list"], {"dest": "list_them", "action": "store_true", "help": "list those playlists' songs, and what became of the ones brought before; fetch nothing"}),
         (["--most"], {"type": int, "help": "bring at most this many songs this time"}),
         (["--dry-run"], {"action": "store_true", "help": "find each song's official upload, and fetch nothing"}))
+    add("get", "get songs from links: each link's song fetched the way Settings says, one song per link, into your downloads for Curate",
+        (["links"], {"nargs": "*", "help": "links to songs: YouTube, SoundCloud, Bandcamp or any site your downloader can fetch from"}),
+        (["--from"], {"dest": "from_file", "help": "a text file with links in it, one per line"}),
+        (["--again"], {"action": "store_true", "help": "fetch a song again even if it was fetched before"}),
+        (["--dry-run"], {"action": "store_true", "help": "say which song each link is and what it would be called, and fetch nothing"}))
     add("write", "copy audio into the library with clean tags + cover, and append to the log",
         (["plan"], {}), (["--dry-run"], {"action": "store_true"}))
     add("serve", "open the library in your browser: explore it, follow the progress, check songs by ear",
@@ -237,6 +242,10 @@ def main(argv=None, prog="pressling"):
         if args.most is not None and args.most < 1:
             sys.exit("--most needs a number of songs, 1 or more.")
         return bring.main(args.playlists, args.list_them, args.most, args.dry_run)
+    if args.cmd == "get":
+        from . import links
+        _need("library"), _need("log"), _need("inbox")
+        return links.main(args.links, args.from_file, args.again, args.dry_run)
     if args.cmd == "write":
         from . import tagwriter
         library, log = _need("library"), _need("log")

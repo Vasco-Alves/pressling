@@ -22,6 +22,7 @@ AUDIO = (".mp3", ".m4a", ".flac", ".ogg", ".opus", ".webm", ".wav")  # what a do
 FETCH_TIMEOUT_S = 15 * 60
 QUIETER_DB = 2  # a copy this much quieter above 16 kHz than yours isn't better
 WEB_LINK = re.compile(r"https?://[^\s\"'<>`]+")  # a link a downloader can be given: no spaces or quotes that could split its command line
+CMD_READS = frozenset("&|^()%!")  # what Windows' cmd.exe reads outside quotes, when the downloader is a .bat or a .cmd: a link with these needs quotes round {url}
 
 
 class Fail(Exception):
@@ -57,6 +58,9 @@ def fetch(url, folder, how, command, stopping=None, timeout=FETCH_TIMEOUT_S):
     if how == "command":
         if "{url}" not in command or "{folder}" not in command:
             raise Fail("Your downloader's command needs {url} and {folder} in it (Settings, Better copies).")
+        if os.name == "nt" and CMD_READS.intersection(url) and '"{url}"' not in command:
+            raise Fail("That link has characters a command line can read as commands of its own. Put quotes around {url} in your downloader's command "
+                       '(Settings, under Better copies), like this: "{url}".')
         line = command.replace("{folder}", folder).replace("{url}", url)
         args = line if os.name == "nt" else shlex.split(line)  # (on Windows the program reads its own command line, as when you type it)
     elif how == "ytdlp":
