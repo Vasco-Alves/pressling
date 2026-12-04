@@ -209,24 +209,35 @@ def mix_matches(mix, discogs_title):
     return _at_word_start(m, text) or bool(p and p not in generic and _at_word_start(p, mix))
 
 
+SINGLE_WORDS = ("Single", "Maxi-Single")  # what Discogs calls a single (album_for)
+BY_ITS_TRACKS = "EP by its tracks"  # put among what a pressing says when it says nothing of what it is, and its tracks make it an EP (counted_by_tracks)
+
+
+def _songs(rel):
+    """A pressing's tracks, and the songs they are (untitled sides are different tracks, not mixes of one song)."""
+    real = [t for t in rel.get("tracklist") or [] if (t.get("type") in (None, "track"))]
+    return real, {d.base_title(t["title"]) + (t.get("pos") or "" if _untitled(t["title"]) else "") for t in real}
+
+
 def album_for(rel, others=()):
     """The album a record gives its songs, and why. `others`: what the record's other pressings say they are, each as Discogs' words for it (["File", "FLAC", "EP"]).
     When more of its pressings say EP or album than say single, it's one: Eli Brown's Believe has three tracks, and only its FLAC says EP; Party Animals' Have
-    You Ever Been Mellow? is a single on six pressings and an EP on one. Otherwise the pressing read decides, and with nothing said there, the count of tracks
-    (a 12" of four songs is an EP, whatever its CD calls itself)."""
+    You Ever Been Mellow? is a single on six pressings and an EP on one. Against a pressing read that says single, one that says nothing counts as what its
+    tracks make it (counted_by_tracks): Acidphase's Innocence is an EP, two 12"s of four songs that say nothing against a CD that says Maxi-Single.
+    Otherwise the pressing read decides, and with nothing said there, the count of tracks (a 12" of four songs is an EP, whatever its CD calls itself)."""
     descs = [x for f in rel["formats"] for x in (f.get("desc") or [])]
     said = [descs, *(words or [] for words in others)]
-    singles = sum(1 for words in said if any(x in words for x in ("Single", "Maxi-Single")))  # (one that says both is a single: Discogs' Single always came first)
-    eps = sum(1 for words in said if any(x in words for x in ALBUM_WORDS) and not any(x in words for x in ("Single", "Maxi-Single")))
-    real = [t for t in rel["tracklist"] if (t.get("type") in (None, "track"))]
-    # untitled sides are different tracks, not mixes of one song
-    distinct = {d.base_title(t["title"]) + (t.get("pos") or "" if _untitled(t["title"]) else "") for t in real}
-    if any(x in descs for x in ("Single", "Maxi-Single")) and eps <= singles:
+    singles = sum(1 for words in said if any(x in words for x in SINGLE_WORDS))  # (one that says both is a single: Discogs' Single always came first)
+    eps = sum(1 for words in said if any(x in words for x in (*ALBUM_WORDS, BY_ITS_TRACKS)) and not any(x in words for x in SINGLE_WORDS))
+    real, distinct = _songs(rel)
+    if any(x in descs for x in SINGLE_WORDS) and eps <= singles:
         album, why = "", "Discogs says single"
     elif any(x in descs for x in (*ALBUM_WORDS, "Compilation")):  # a compilation says so first, however else it's described ("MP3, Album, Compilation")
         album, why = rel["title"], "Discogs says " + ("Compilation" if "Compilation" in descs else next(x for x in descs if x in ALBUM_WORDS))
     elif eps > singles:
-        album, why = rel["title"], ("most of its pressings say " if singles else "another pressing says ") + next(x for words in said for x in words if x in ALBUM_WORDS)
+        word = next((x for words in said for x in words if x in ALBUM_WORDS), "")
+        album, why = rel["title"], (("most of its pressings say " if singles else "another pressing says ") + word if word
+                                    else "most of its pressings are EPs by their tracks" if singles else "another pressing is an EP by its tracks")
     elif len(distinct) <= 1 or len(real) <= 3:
         album, why = "", f"{len(real)}-track single"
     else:
@@ -537,15 +548,44 @@ def pressings_say(rel, results):
     for r in results:
         if r["id"] not in seen:
             seen.add(r["id"])
-            said.append((year_of(r), (r.get("title") or "").split(" - ", 1)[-1], list(r.get("format") or [])))
+            said.append((r["id"], year_of(r), (r.get("title") or "").split(" - ", 1)[-1], list(r.get("format") or [])))
     if rel.get("master_id"):
         for v in _versions_of(rel["master_id"]):
             if v["id"] not in seen:
                 seen.add(v["id"])
-                said.append((year_of(dict(year=str(v.get("released") or "")[:4])), v.get("title") or "", [x.strip() for x in str(v.get("format") or "").split(",") if x.strip()]))
-    said = [(year, words) for year, title, words in said if _without_ep(title) == want and not any(x in words for x in SPECIAL)]
-    first = min([year_of(rel)] + [year for year, _ in said])
-    return [words for year, words in said if year <= first + FIRST_YEARS]
+                said.append((v["id"], year_of(dict(year=str(v.get("released") or "")[:4])), v.get("title") or "",
+                             [x.strip() for x in str(v.get("format") or "").split(",") if x.strip()]))
+    said = [(rid, year, words) for rid, year, title, words in said if _without_ep(title) == want and not any(x in words for x in SPECIAL)]
+    first = min([year_of(rel)] + [year for _, year, _ in said])
+    return counted_by_tracks(rel, [(rid, words) for rid, year, words in said if year <= first + FIRST_YEARS])
+
+
+def counted_by_tracks(rel, pressings):
+    """What a record's other pressings say they are (`pressings`: their ids, each with Discogs' words for it), for album_for, with those that say nothing of what
+    they are counted as what their tracks make them, when the pressing read (`rel`) says single and they could outnumber it: one record, one album, whichever
+    of its pressings a song was found on. Acidphase's Innocence is a CD that says Maxi-Single and two 12"s of four songs that say nothing, so an EP: the title
+    track, found at its length on the CD, went in as a single while the other two, found on a 12", were on the EP. A record with one pressing each way stays
+    what the pressing read says, as it always was (3 Steps Ahead's Drop It), and so does one that most of its pressings call a single (Groove Zone's Eisbaer)."""
+    said = [list(words) for _, words in pressings]
+    if not any(x in (f.get("desc") or []) for f in rel.get("formats") or [] for x in SINGLE_WORDS):
+        return said
+    singles = 1 + sum(1 for words in said if any(x in words for x in SINGLE_WORDS))
+    eps = sum(1 for words in said if any(x in words for x in ALBUM_WORDS) and not any(x in words for x in SINGLE_WORDS))
+    unsaid = [n for n, words in enumerate(said) if not any(x in words for x in (*SINGLE_WORDS, *ALBUM_WORDS, "Compilation"))]
+    for k, n in enumerate(unsaid):
+        if eps > singles or eps + len(unsaid) - k <= singles:  # settled either way: no more to read
+            break
+        got = d.get(f"/releases/{pressings[n][0]}")
+        if got and _ep_by_its_tracks(d.cond_release(got)):
+            said[n].append(BY_ITS_TRACKS)
+            eps += 1
+    return said
+
+
+def _ep_by_its_tracks(rel):
+    """Do a pressing's tracks make it an EP: four or more, not all of one song (album_for)?"""
+    real, distinct = _songs(rel)
+    return len(real) > 3 and len(distinct) > 1
 
 
 def _named_after(master, results, mix, matches, pages=3):

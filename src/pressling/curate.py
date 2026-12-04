@@ -323,10 +323,13 @@ def release_kind(title, artist, compilations=False):
             first = min(same, key=lambda r: (any(x in (r.get("format") or []) for x in resolve.SPECIAL), resolve.year_of(r)))
             if discogs.is_comp(first.get("format")):
                 return "compilation"
-            rel = discogs.get(f"/releases/{first['id']}")
-            others = [r.get("format") or [] for r in same if r is not first and resolve.year_of(r) <= resolve.year_of(first) + resolve.FIRST_YEARS
-                      and not any(x in (r.get("format") or []) for x in resolve.SPECIAL)]  # what the record's other pressings call it (resolve.album_for)
-            return "single" if rel and not resolve.album_for(discogs.cond_release(rel), others)[0] else ""
+            got = discogs.get(f"/releases/{first['id']}")
+            if not got:
+                return ""
+            rel = discogs.cond_release(got)
+            others = resolve.counted_by_tracks(rel, [(r["id"], r.get("format") or []) for r in same if r is not first and resolve.year_of(r) <= resolve.year_of(first) + resolve.FIRST_YEARS
+                                                     and not any(x in (r.get("format") or []) for x in resolve.SPECIAL)])  # what the record's other pressings call it (resolve.album_for)
+            return "" if resolve.album_for(rel, others)[0] else "single"
         if compilations:
             others = [r for r in discogs.search(release_title=title) if resolve.d.base_title(named(r)) == want]
             if others and all(resolve.result_artist(r) == "Various" or discogs.is_comp(r.get("format")) for r in others):

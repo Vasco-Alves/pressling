@@ -376,7 +376,12 @@ JSON-aware tool: if it stops being valid JSON, the page refuses to save answers 
   take album and cover from the regular release. What most pressings call a record, it is: `resolve` reads what the
   record's other pressings of that very title from its first years say they are. Eli Brown's Believe has three tracks,
   and only its FLAC says EP: an EP. Party Animals' Have You Ever Been Mellow? is a single on six pressings and an EP on
-  one: a single. A 12" that says nothing still goes by its tracks, whatever its CD calls itself.
+  one: a single. A 12" that says nothing still goes by its tracks, whatever its CD calls itself, and against a pressing
+  that says single, one that says nothing counts as what its tracks make it. Acidphase's Innocence is a CD that says
+  Maxi-Single and two 12"s of four songs that say nothing: the title track, found at its length on the CD, went in as a
+  single while the other two were on the EP, and now all three are on Innocence. With one pressing each way (3 Steps
+  Ahead's Drop It) the pressing read still decides. The main release doesn't: Groove Zone's Eisbaer would be an EP by
+  its main 12", though most of its pressings say single.
 - **Styles are per release.** An album listing Hip Hop and Trance doesn't make every track Hip Hop.
 - **A stray style.** A kind of a style only a pressing or two say doesn't take its parent's place: Darude's Feel The
   Beat is Trance on 29 of its 34 pressings and Hard Trance on 3, so it's Trance (it was UK Garage, which 3 say). One
