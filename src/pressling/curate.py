@@ -333,6 +333,45 @@ def release_kind(title, artist, compilations=False):
     return ""
 
 
+RELEASES_READ = 3  # releases of a name read for a brought song's very version (release_year)
+
+
+def release_year(album, artist, title):
+    """The year of the earliest release Discogs has by that name and artist with this very version of the song on it (bring.same_version), or "": when the record
+    the lookup found for a brought song doesn't have it, the one its upload is from may. Gigi D'Agostino's Tanzen Vision remix of L'Amour Toujours is on
+    Tecno Fes, of 2000, though its upload is a reissue of 2016, and Cocooma's Yellow Base is a single of 2018 and a 12" of 1997, "The Yellow Base".
+    A name is looked for as the release has it, then without a number's leading zeros ("Hydraulix 09 (Remastered)" is Hydraulix 9); by that artist, then
+    by anyone of that name (Discogs knows Cherrymoon Trax as Cherry Moon Trax too)."""
+    from . import bring
+    bare = re.sub(r"\s*[(\[]([^()\[\]]*)[)\]]", lambda m: "" if keys.mastering_only(m.group(1)) else m.group(0), album or "").strip()  # without "(Remastered)"
+    want = keys.plain(bring.released_as(bare))
+    if not want or not artist:
+        return ""
+    named = lambda r: (r.get("title") or "").split(" - ", 1)[-1]  # noqa: E731  ("Artist - Title")
+    same = []
+    try:
+        for name in dict.fromkeys((bare, bring.released_as(bare))):
+            for by in (dict(artist=artist), {}):
+                same = [r for r in discogs.search(release_title=name, **by) if resolve.artist_ok(artist, resolve.result_artist(r))
+                        and keys.plain(bring.released_as(named(r))) == want and "Unofficial Release" not in (r.get("format") or [])]
+                if same:
+                    break
+            if same:
+                break
+        for r in sorted(same, key=lambda r: (any(x in (r.get("format") or []) for x in resolve.SPECIAL), resolve.year_of(r)))[:RELEASES_READ]:
+            rel = discogs.get(f"/releases/{r['id']}")
+            if not rel:
+                continue
+            c = discogs.cond_release(rel)
+            if any(t.get("type") in (None, "track") and bring.same_version(t.get("title") or "", title)
+                   and resolve.artist_ok(artist, resolve.artists_text(t.get("artists") or c["artists"])) for t in c["tracklist"]):
+                year = resolve.year_of(r) if resolve.year_of(r) < 9999 else resolve.year_of(c)
+                return str(year) if year < 9999 else ""
+    except Exception:  # noqa: BLE001  what Discogs can't say just now, it doesn't say
+        return ""
+    return ""
+
+
 def dj_mix(title):
     """Is a release a DJ's mix, by its name ("Trance Generator (Continuous DJ Mix by Pleasurehead)", "Nocturbulous Behavior - The Mix") or by Discogs' word for
     a release of that title ("Mixed")? A song on one is cut where the mix moves on: Underground Resistance's The Seawolf is 2:14 on Nocturbulous Behavior, and
@@ -628,9 +667,11 @@ class Run:
         tags = bring.official_tags(entry, details, found, spellings=self._spellings())
         if not why and resolve.d.base_title(tags["album"]) == resolve.d.base_title(found.get("album") or ""):  # the compilation is where its upload is from: the record says it all
             return None
-        kind = release_kind(tags["album"], (bring.credit_of(entry) or details.get("artists") or [""])[0], compilations=bring.own_record(found, tags["title"])) if tags["album"] else ""
-        if kind:  # a single's title, or a compilation's when Discogs has the song's own record, isn't the song's album
-            tags = bring.official_tags(entry, details, found, kind, spellings=self._spellings())
+        credit = bring.LABEL_NOTE.sub("", (bring.credit_of(entry) or details.get("artists") or [""])[0])
+        dated = release_year(album, credit, title) if album and not bring.on_the_record(found, title) else ""  # the release its upload is from may be older than the upload
+        kind = release_kind(tags["album"], credit, compilations=bring.own_record(found, tags["title"])) if tags["album"] else ""
+        if kind or dated:  # a single's title, or a compilation's when Discogs has the song's own record, isn't the song's album
+            tags = bring.official_tags(entry, details, found, kind, spellings=self._spellings(), its_release=dated)
         genres, whence = self._genres_for(found, entry)
         if not genres or not tags["artist"] or not tags["title"]:
             return None

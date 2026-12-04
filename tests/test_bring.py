@@ -123,6 +123,21 @@ class NamesAndVersions(unittest.TestCase):
         self.assertEqual(bring._version("Up - Down"), ("updown", set()), "a dash is only a version when what follows says one")
         self.assertEqual(bring._version("The Past - DJ Mellow-D's Pure NRG Remix [Remastered]"), bring._version("The Past (DJ Mellow-D's Pure NRG Remix) [Remastered]"))
 
+    def test_the_very_version_on_a_record(self):
+        same = bring.same_version
+        self.assertTrue(same("Feel (Legend B. Remix)", "Feel (Legend B Video Cut)"), "a cut of the record's mix is that mix")
+        self.assertFalse(same("Feel (SMP-Club Mix)", "Feel (Legend B Video Cut)"))
+        self.assertTrue(same("Song (X Remix)", "Song (X Remix Radio Edit)"))
+        self.assertTrue(same("Ego Acid (Floatation Mix)", "Ego Acid (Flotation Mix)"), "a letter more in a long name is its spelling")
+        self.assertFalse(same("Song (Version A)", "Song (Version B)"))
+        self.assertFalse(same("Song (Dub Mix 1)", "Song (Dub Mix 2)"))
+        self.assertFalse(same("Song (X Remix)", "Song (Remix)"), "a remix with no name is still a remix")
+        self.assertFalse(same("Song", "Song (Remix)"))
+        self.assertTrue(same("The Yellow Base (Flying Saucer II)", "Yellow Base"), "with or without its The")
+        self.assertTrue(same("Hydraulix 9A", "Hydraulix 09 A (Original Mix)"), "a number with or without its leading zero")
+        self.assertFalse(same("Hydraulix 9AA", "Hydraulix 09 A (Original Mix)"))
+        self.assertTrue(same("Release Of Fantasy (Original Version)", "Release Of Fantasy (2025 Remastered Version)"), "a remaster is the same recording")
+
     def test_a_cut_one_service_names_and_the_other_doesnt(self):
         song = dict(SONG, name="Valhalla", artists=["Erly Tepshi", "Alberth"], secs=238)
         line = dict(title="Valhalla (Radio Edit)", artists=["Erly Tepshi", "Alberth"])
@@ -468,6 +483,18 @@ class WhatsKeptForCurate(unittest.TestCase):
                          "the record of this very remix says when it came out: the year in its name is only a name")
         found = dict(year=1994, title="Everybody On The Floor (Radio Edit)", options=[dict(title="Everybody On The Floor (Radio Edit)")])
         self.assertEqual(year("Everybody on the Floor (Pump It) (Radio Edit)", dict(released="2011-04-25", year="1995"), found), "1994", "what only adds to its name isn't a version")
+        found = dict(year=1995, title="Feel (SMP-Club Mix)", options=[dict(title="Feel (Legend B. Remix)", gap=-116), dict(title="Feel (SMP-Club Mix)", gap=2)])
+        self.assertEqual(year("Feel (Legend B Video Cut)", dict(released="2007-07-01", year="2007"), found), "1995", "a cut of the record's Legend B. Remix")
+        found = dict(year=1994, title="Ego Acid", options=[dict(title="Ego Acid", gap=-91), dict(title="Ego Acid (Floatation Mix)", gap=-3)])
+        self.assertEqual(year("Ego Acid (Flotation Mix)", dict(released="2023-05-12", year="2023"), found), "1994", "spelled a letter apart")
+
+    def test_the_release_its_upload_is_from_can_be_older(self):
+        year = bring.original_year
+        found = dict(year=1999, title="L'Amour Toujours", options=[dict(title="L’Amour Toujours", gap=7)])
+        self.assertEqual(year("L'amour Toujours (Tanzen Vision Rmx)", dict(released="2016-10-14", year="2016"), found, "2000"), "2000", "Tecno Fes, of 2000, has this very remix")
+        remix = "The House of House (1994 Remix by Thomas Schumacher)"
+        self.assertEqual(year(remix, dict(released="2023-11-03", year="2023"), None, "2023"), "2023", "a release with this very remix: the year in its name is only a name")
+        self.assertEqual(year("Song (Remix)", dict(released="2023-11-03", year="2023"), None, ""), "2023")
 
     def test_a_singles_title_is_no_album(self):
         entry = dict(url="https://www.youtube.com/watch?v=AAAAAAAAAAA", artists=["Nu Love"], title="Can You Feel the Love Tonight")
@@ -614,6 +641,19 @@ class CuratingWhatWasBrought(WithDiscogs):
         self.assertEqual((row["genre"], row["album"], row["year"]), ("Jumpstyle", "", "2022"), "Dance-pop is the compilation's style, not the song's")
         self.assertIn("genre toss-up: Jumpstyle / Dance-pop", row["notes"])
         self.assertIn("the genre is a guess from the playlist it came from (Euphoric Rave)", row["notes"])
+
+    def test_the_release_its_upload_is_from_gives_the_year(self):
+        self.song("Acid", name="D.A.V.E. The Drummer - Other", notes="")
+        self.fake.add("D.A.V.E. The Drummer", "Hydraulix 9", [("A", "Hydraulix 9A", ""), ("AA", "Hydraulix 9AA", "")], styles=("Hard Techno",), year=2001)
+        album = dict(artists=["D.A.V.E. The Drummer"], album="Hydraulix 09 (Remastered)", released="2016-05-13", year="2016", label="Label Worx Ltd")
+        self.brought("D.A.V.E. The Drummer - Hydraulix 09 A", ["D.A.V.E. The Drummer"], dict(album, title="Hydraulix 09 A (Original Mix)"))
+        self.brought("D.A.V.E. The Drummer - Hydraulix 09 B", ["D.A.V.E. The Drummer"], dict(album, title="Hydraulix 09 B (Original Mix)"))
+        _, done = self.run_it()
+        self.assertEqual(done["added"], 2)
+        rows = {r["title"]: r for r in self.log_rows() if r["status"] == "ok" and r["artist"] == "D.A.V.E. The Drummer" and r["title"] != "Other"}
+        self.assertEqual(rows["Hydraulix 09 A (Original Mix)"]["year"], "2001", "Discogs has the 12\" of 2001 as Hydraulix 9, with this very track")
+        self.assertEqual(rows["Hydraulix 09 B (Original Mix)"]["year"], "2016", "that record doesn't have this one")
+        self.assertTrue(rows["Hydraulix 09 A (Original Mix)"]["discogs"].startswith("https://www.youtube.com/"), "the link stays the upload")
 
     def test_a_cut_from_a_djs_mix_waits(self):
         self.fake.add("Underground Resistance", "The Seawolf", [("A", "The Seawolf", "5:50")], styles=("Techno",), year=1992)

@@ -378,35 +378,72 @@ def _a_mix(title):
     return any(GENERIC_PART.sub("", w) for w in _versions(title))
 
 
+CUT_TAIL = re.compile(r"(?:radio|video|single|short|album|club|extended|fulllength|original)?(?:edit|cut|version|remix|rmx|mix)$")  # how a mix was cut, at the end of its name (as keys.plain writes it)
+
+
+def released_as(name):
+    """A song's or a release's name as records and stores both write it: without a leading "The" or a number's leading zeros. Cocooma's Yellow Base is the
+    12" of 1997's "The Yellow Base", and D.A.V.E. The Drummer's Hydraulix 09 the Hydraulix 9 of 2001."""
+    return re.sub(r"(?<!\d)0+(?=\d)", "", re.sub(r"^\s*the\s+", "", name or "", flags=re.I))
+
+
+def _mix_name(word):
+    """What a mix is called, without how it was cut: "legendbvideocut" (Legend B Video Cut) and "legendbremix" (Legend B. Remix) are both the Legend B mix.
+    A mix with no other name stays as it is: a "Remix" is still one."""
+    name = word
+    while (shorter := CUT_TAIL.sub("", name)) and shorter != name:
+        name = shorter
+    return name
+
+
+def _one_mix(a, b):
+    """Do two mixes' names (_mix_name) name one mix? A letter more in a long name is only its spelling: the Flotation Mix is the Floatation Mix."""
+    short, long = sorted((a, b), key=len)
+    return a == b or (len(short) >= 6 and len(long) == len(short) + 1 and any(long[i].isalpha() and long[:i] + long[i + 1:] == short for i in range(len(long))))
+
+
+def same_version(track, title):
+    """Is a record's track this very song, in this very mix if the title names one? However the mix was cut (Cenith X's Legend B Video Cut is a cut of the
+    record's Legend B. Remix) or spelled (The Pump Panel's Flotation Mix is its Floatation Mix). A remaster is the same recording."""
+    if _version(released_as(track))[0] != _version(released_as(title))[0]:
+        return False
+    if not _a_mix(title):
+        return True
+    mine, theirs = ({_mix_name(w) for w in _versions(t) if not keys.mastering_only(w)} for t in (title, track))
+    return all(any(_one_mix(a, b) for b in theirs) for a in mine) and all(any(_one_mix(a, b) for a in mine) for b in theirs)
+
+
 def _its_versions(found, title):
-    """The versions on the record Discogs found for a brought song that are that very song, in that very mix if the title names one ({title, gap, ...}).
-    A remaster is the same recording."""
+    """The versions on the record Discogs found for a brought song that are that very song, in that very mix if the title names one ({title, gap, ...})."""
     if not found or not found.get("year"):
         return []
     tracks = [o for o in found.get("options") or [] if isinstance(o, dict)] or [dict(title=found.get("title") or "")]
-    base, said = _version(title)[0], {w for w in _versions(title) if not keys.mastering_only(w)}
-    return [o for o in tracks if _version(o.get("title") or "")[0] == base and (not _a_mix(title) or {w for w in _versions(o.get("title") or "") if not keys.mastering_only(w)} == said)]
+    return [o for o in tracks if same_version(o.get("title") or "", title)]
 
 
-def _on_the_record(found, title):
+def on_the_record(found, title):
     """Is the record Discogs found for a brought song that very song, in that very mix if the title names one?"""
     return bool(_its_versions(found, title))
 
 
-def original_year(title, details, found=None):
+def original_year(title, details, found=None, its_release=""):
     """The year a brought song first came out, as far as the evidence goes. Its upload gives the date the release was put online, and a digital reissue keeps that
     date (Polaris Dream, from 1996, is dated 2006), so an earlier year wins: one in its title (not a remaster's), the record Discogs found for it (for its very mix,
-    when the title names one), or the upload's copyright line (not for a rework, which is younger than the song it reworks)."""
+    when the title names one), the earliest release Discogs has by the name of the upload's with this very version on it (`its_release`, curate.release_year:
+    Gigi D'Agostino's Tanzen Vision remix of L'Amour Toujours is on Tecno Fes, of 2000, and its upload is a reissue of 2016), or the upload's copyright line
+    (not for a rework, which is younger than the song it reworks)."""
     released = str(details.get("released") or "")
     years = [int(released[:4])] if re.match(r"(?:19|20)\d\d", released) else []
-    on_the_record = _on_the_record(found, title)
-    if not on_the_record:  # with a record of this very version, a year in its name is only a name: "The House Of House (1994 Remix By Thomas Schumacher)" came out in 2023
+    dated, its_release = on_the_record(found, title), str(its_release or "")
+    if not dated and not its_release.isdigit():  # with a record of this very version, a year in its name is only a name: "The House Of House (1994 Remix By Thomas Schumacher)" came out in 2023
         years += [int(y) for y in re.findall(r"(?<!\d)((?:19|20)\d\d)(?!\d)", title) if not re.search(rf"{y}\s*remaster|remaster(?:ed)?\s*{y}", title, re.I)]
     copyright = str(details.get("year") or "")  # (the earlier of the copyright line and the release date)
     if copyright.isdigit() and not NEWER.search(title):
         years.append(int(copyright))
-    if on_the_record:
+    if dated:
         years.append(int(found["year"]))
+    if its_release.isdigit():
+        years.append(int(its_release))
     return str(min(years)) if years else ""
 
 
@@ -442,9 +479,9 @@ def _its_record(found, album, details=None):
     return found["album"] if plain(found["album"]) == plain(album) else ""
 
 
-def official_tags(entry, details, found=None, kind="", spellings=None):
+def official_tags(entry, details, found=None, kind="", spellings=None, its_release=""):
     """The tags a brought song goes in with when its official upload is what there is to go by: credited as on Spotify, titled as its release has it, the release's
-    album unless it's a single, and the year it first came out (original_year). The link is the upload, and the cover its art.
+    album unless it's a single, and the year it first came out (original_year, with `its_release`). The link is the upload, and the cover its art.
     `kind` is what Discogs says that release is (curate.release_kind). A single is named after a song (this one, or the A-side of a B-side's), or after its songs
     ("Song / Other Song"), so it's no album, unless it's the record Discogs found and Discogs says that's an EP (_its_record: We Control, of four tracks, is
     named after the first). A compilation isn't the song's album either when Discogs has the song's own record with this very version on it
@@ -467,7 +504,8 @@ def official_tags(entry, details, found=None, kind="", spellings=None):
     spelled = {keys.plain(a): a for a in details.get("artists") or [] if isinstance(a, str) and a.strip()}  # Spotify's credit, each name as the release spells it: "GIGI D'AGOSTINO" is Gigi D'Agostino
     credit = [LABEL_NOTE.sub("", a) for a in credit_of(entry)]
     credit = [as_your_library_writes(spelled.get(keys.plain(a), a), spellings or {}) for a in credit] or list(spelled.values())
-    return dict(artist=" & ".join(_without_remixers(credit, title)), title=title, album=album, year=original_year(title, details, found), discogs=link, cover_url=cover)
+    return dict(artist=" & ".join(_without_remixers(credit, title)), title=title, album=album, year=original_year(title, details, found, its_release), discogs=link,
+                cover_url=cover)
 
 
 def as_your_library_writes(name, spellings):
