@@ -9,7 +9,7 @@ are never changed, and every write is logged.
 With comparing audio turned on, To check also says when a file is strongly the same recording as a video on its record. That's for you to
 weigh: a video can be mislabelled, so nothing goes in because of it.
 
-With an AcoustID key (acoustid.py), Curate also asks what a song is by its sound. A song whose name finds nothing is looked up under the name its
+Unless that's turned off, Curate also asks AcoustID (acoustid.py) what a song is by its sound. A song whose name finds nothing is looked up under the name its
 sound has; it goes in by itself only when that's the file's own name spelled another way, and otherwise waits for you to pick the version. On
 To check, the version the sound names is marked, and an added song's notes say whether its sound agrees. People link sounds to recordings by
 hand, and they can be wrong, so here too the sound is evidence and not a decision.
@@ -44,7 +44,7 @@ SAVE_EVERY = 10  # songs between saves of what's waiting, so a run that's cut of
 GIVE_UP_AFTER = 3  # lookups failing in a row before the network is assumed to be down
 STOP_FETCHING_AFTER = 5  # videos failing in a row before comparing is given up for the run
 STOP_HEARING_AFTER = 3  # AcoustID lookups failing in a row before it's given up for the run
-SPELLED_APART = (5, 10)  # titles this long or longer may be a letter apart and still be one name, and two from the second ("Sandstrom" is Sandstorm)
+SPELLED_APART = (5, 10)  # names this long or longer may be a letter apart and still be one name, and two from the second ("Sandstrom" is Sandstorm)
 NOT_CURATABLE = "Only MP3, FLAC and M4A files can be curated for now."
 NOT_LOOKED_UP = {
     "mix": "Looks like a DJ mix or a full album, so it wasn't looked up.",
@@ -282,6 +282,13 @@ def letters_apart(a, b):
     return last[-1]
 
 
+def spelled_alike(a, b):
+    """Are two plain spellings one name? A letter apart in one of five letters or more, two in one of ten or more: "Sandstrom" is Sandstorm, and "Sogn"
+    isn't Song (too short to tell)."""
+    shortest = min(len(a), len(b))
+    return bool(a and b) and letters_apart(a, b) <= (0 if shortest < SPELLED_APART[0] else 1 if shortest < SPELLED_APART[1] else 2)
+
+
 def sound_agrees(item, heard):
     """Is what AcoustID heard the song the file names, only spelled another way? The same artist, and the same title but for a letter (two in a long
     one), with the same numbers in it: "Sandstrom" is Sandstorm, "Sogn" isn't Song (too short to tell) and "Song 2" isn't Song. Discogs's search can
@@ -291,8 +298,15 @@ def sound_agrees(item, heard):
     mine, theirs = (resolve.plain(resolve._no_notes(title)) for title in (item.get("title"), heard["title"]))
     if not (mine and theirs) or re.sub(r"\D", "", mine) != re.sub(r"\D", "", theirs):
         return False
-    shortest = min(len(mine), len(theirs))
-    return letters_apart(mine, theirs) <= (0 if shortest < SPELLED_APART[0] else 1 if shortest < SPELLED_APART[1] else 2)
+    return spelled_alike(mine, theirs)
+
+
+def _credited_alike(heard_artist, artist):
+    """Is the artist MusicBrainz credits the one the file names? As same_artist says, or spelled a letter or two apart, or with "The" in front:
+    "Analogue Dynamix" is Analoge Dynamix, and "The Pagemaster" is Page Master."""
+    if same_artist(heard_artist, artist):
+        return True
+    return spelled_alike(*(resolve.plain(re.sub(r"(?i)^the\s+", "", name or "")) for name in (heard_artist, artist)))
 
 
 def _surest(heard):
@@ -300,18 +314,35 @@ def _surest(heard):
     return [h for h in heard if h["score"] >= heard[0]["score"] - 0.05] if heard else []
 
 
+def _mix_named(heard_title):
+    """The version a recording's title on MusicBrainz names, leaving out what only says it was remastered: "Song (Remastered Crash Mix)" names the Crash
+    Mix, and "Song (2013 Remaster)" names none."""
+    return keys.unmastered(resolve.paren(heard_title)).strip()
+
+
+def _unmastered_title(title):
+    """A title without what only says it was remastered: "Song (Remastered)" is Song, and "Song (Remastered Crash Mix)" is Song (Crash Mix)."""
+    left = keys.unmastered(resolve.paren(title)).strip()
+    return re.sub(r"\s*\(([^()]*)\)\s*$", lambda _: f" ({left})" if left else "", title) if resolve.paren(title) else title
+
+
 def _names_version(heard_title, track_title, loosely=False):
-    """Does a recording's title on MusicBrainz name this version on the record? One with no mix in its title is the song itself, or its original mix."""
-    mix = resolve.paren(heard_title)
-    if not mix:
+    """Does a recording's title on MusicBrainz name this version on the record? One with no mix in its title is the song itself, or its original mix,
+    and so is one that only says "Original". What only says a recording was remastered, on either side, names nothing."""
+    track_title = _unmastered_title(track_title)
+    mix = _mix_named(heard_title)
+    if not mix or resolve.norm(mix) in resolve.ORIGINAL_WORDS:
         return resolve.names_the_mix("Original Mix", track_title)
     return resolve.mix_matches(mix, track_title) if loosely else resolve.names_the_mix(mix, track_title)
 
 
 def version_by_sound(heard, options, artist=""):
-    """The version on the record (its id) that the recordings AcoustID is surest of name, if they name exactly one: by its name, else loosely. "" if not."""
+    """The version on the record (its id) that the recordings AcoustID is surest of name, if they name exactly one: by its name, else loosely. "" if not.
+    Only a recording whose title names its mix counts. MusicBrainz often lists an edit under the song's bare title (DJ E.B.O.'s One More (T Edit) and
+    Lochi's London Acid City (Jon The Dentist Remix) are "One More" and "London Acid City" there), so a bare title doesn't say which version it is."""
+    mixed = [h for h in _surest(heard) if _mix_named(h["title"])]
     for loosely in (False, True):
-        named = {option_id(o) for h in _surest(heard) for o in options
+        named = {option_id(o) for h in mixed for o in options
                  if resolve.same_title(o["title"], h["title"]) and same_artist(h["artist"], o.get("artist") or artist) and _names_version(h["title"], o["title"], loosely)}
         if named:
             return named.pop() if len(named) == 1 else ""
@@ -319,13 +350,19 @@ def version_by_sound(heard, options, artist=""):
 
 
 def sound_note(heard, artist, title):
-    """The log's note on what AcoustID says a song going in is: that its sound agrees, or what it says instead. "" when it didn't know the sound."""
+    """The log's note on what AcoustID says a song going in is: that its sound agrees (its mix named loosely, or its artist spelled a letter apart, will do:
+    it's a note, not a decision); that it's this song, when what AcoustID heard of it names no version; or what it says instead. "" when it didn't know
+    the sound. In a library of a thousand songs, more than a third of the notes that said otherwise only spelled a name another way or gave the song's bare title."""
     if not heard:
         return ""
-    agrees = next((h for h in _surest(heard) if same_artist(h["artist"], artist) and resolve.same_title(title, h["title"]) and _names_version(h["title"], title)), None)
+    song = [h for h in _surest(heard) if _credited_alike(h["artist"], artist) and resolve.same_title(title, h["title"])]
+    agrees = next((h for h in song if _names_version(h["title"], title) or _names_version(h["title"], title, loosely=True)), None)
     if agrees:
         return f"its sound agrees (AcoustID): {agrees['link']}"
-    return f'by its sound, AcoustID says "{heard[0]["artist"]} - {heard[0]["title"]}": {heard[0]["link"]}'
+    if song and not any(_mix_named(h["title"]) for h in song):  # MusicBrainz often lists an edit under the song's bare title: it's the song, in a version it doesn't name
+        return f"its sound is this song, AcoustID doesn't say which version: {song[0]['link']}"
+    said = next((h for h in song if _mix_named(h["title"])), heard[0])  # another version of the song, before anything else it heard
+    return f'by its sound, AcoustID says "{said["artist"]} - {said["title"]}": {said["link"]}'
 
 
 def _heard(entry):
@@ -1309,6 +1346,23 @@ def set_compare(server, on):
     with server.settings_lock:
         try:
             config.save_table(config.target_path(), "curate", dict(compare_audio=on))
+            config.load(config.target_path())
+        except (OSError, ValueError) as ex:
+            return dict(error=f"Couldn't save that: {ex}")
+    return dict(on=on)
+
+
+def sound_state():
+    """For Settings: whether songs can be looked up by their sound here (a key, and an ffmpeg with chromaprint), and whether they are."""
+    return dict(available=bool(acoustid.key()) and has_chromaprint(), on=acoustid.on())
+
+
+def set_sound(server, on):
+    if not isinstance(on, bool):
+        return dict(error="bad request")
+    with server.settings_lock:
+        try:
+            config.save_table(config.target_path(), "curate", dict(acoustid=on))
             config.load(config.target_path())
         except (OSError, ValueError) as ex:
             return dict(error=f"Couldn't save that: {ex}")

@@ -2517,6 +2517,22 @@ function compareSetting() { // only there for people who have what it needs
   });
   return box;
 }
+function soundSetting() { // asking AcoustID what a song is by its sound: on unless you say no, so it's said here what goes out
+  const box = el("div");
+  fetch("/api/settings/sound", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((c) => {
+    if (!c || !c.available) return;
+    const input = el("input", { type: "checkbox", checked: !!c.on, onchange: async () => {
+      input.disabled = true;
+      const r = await post("/api/settings/sound", { on: input.checked });
+      input.disabled = false;
+      if (r.error) { input.checked = !input.checked; toast(r.error); }
+    } });
+    box.replaceChildren(el("div", { class: "card sound-setting" }, el("h2", {}, "What songs are by their sound"),
+      el("label", { class: "pick" }, input, "Ask AcoustID what each song is by its sound"),
+      el("p", { class: "note" }, "Curate sends AcoustID, the open database MusicBrainz Picard uses, a fingerprint of each song's first two minutes and its length: never the file or its name. What it hears is evidence for you, never a decision by itself.")));
+  });
+  return box;
+}
 async function pageSettings() {
   view.replaceChildren(el("p", { class: "loading" }, "Reading your settings…"));
   const st = await fetch("/api/settings", { cache: "no-store" }).then((r) => r.json()).catch(() => null);
@@ -2537,6 +2553,7 @@ async function pageSettings() {
       if (location.hash === "#/") route(); else location.hash = "#/";
     } }),
     extra("curator") ? compareSetting() : null,
+    extra("curator") ? soundSetting() : null,
     extra("curator") ? betterSetting() : null,
     extra("curator") ? newDownloadsSetting() : null,
     el("dl", { class: "facts-list about" },

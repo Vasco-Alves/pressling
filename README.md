@@ -244,7 +244,7 @@ do: reading odd names, settling versions from the audio, checking other sources,
 
 **Comparing audio (optional).** If you have yt-dlp, Settings has a switch for this, off by default (`compare_audio = true` under `[curate]` does the same). When Curate finds the record but can't tell which version your file is, it fetches the video linked on that record, compares it with your file, and deletes it straight after. A match is never treated as proof, because a video can be mislabelled or be another mix from the same record. So nothing goes in because of it: To check says when the app is strongly sure your file is the same recording, and you decide.
 
-**What a song is by its sound (optional).** With an [AcoustID](https://acoustid.org) key, Curate also asks AcoustID, the open fingerprint database MusicBrainz Picard uses, what each song is by its sound. Only a fingerprint of the first two minutes and the file's length are sent, never the file, its name or its tags, and each file is asked about once. A song whose name finds nothing on Discogs is looked up under the name its sound has. It goes in by itself only when that's its own name spelled another way (a file called "Sandstrom" goes in as Sandstorm), and otherwise waits on To check for you to pick the version. On To check, the version its sound names is marked, and an added song's notes say whether its sound agrees. People link sounds to recordings by hand and can get it wrong, so this too is evidence for you, never a decision by itself. To turn it on, register an application at <https://acoustid.org/new-application> (it's free) and put its key in the same `.env` as your Discogs token, as a line `ACOUSTID_KEY=its key`. `ACOUSTID_KEY=off`, or `acoustid = false` under `[curate]`, turns it off again.
+**What a song is by its sound.** Curate also asks [AcoustID](https://acoustid.org), the open fingerprint database MusicBrainz Picard uses, what each song is by its sound. Only a fingerprint of the first two minutes and the file's length are sent, never the file, its name or its tags, and each file is asked about once. A song whose name finds nothing on Discogs is looked up under the name its sound has. It goes in by itself only when that's its own name spelled another way (a file called "Sandstrom" goes in as Sandstorm), and otherwise waits on To check for you to pick the version. On To check, the version its sound names is marked, and an added song's notes say whether its sound agrees. People link sounds to recordings by hand and can get it wrong, so this too is evidence for you, never a decision by itself. In a library of 1,032 songs it knew 58%, and agreed with 83% of those; most of the rest only named a song another way. Pressling asks with a key of its own, so there's nothing to set up. To turn it off, untick **What songs are by their sound** in Settings (or put `acoustid = false` under `[curate]` in your settings file, or a line `ACOUSTID_KEY=off` in the `.env` beside it). A key of your own, from <https://acoustid.org/new-application>, goes in that `.env` as `ACOUSTID_KEY=your key`.
 
 ## See it in your browser
 
@@ -359,7 +359,7 @@ and `pressling <command> --help` explains one.
 | `pressling same COPY REFERENCE` | is your copy the same recording as the reference, a file or a YouTube link? Copes with speed changes and cuts; a video is deleted right after |
 | `pressling compare A B` | quick whole-file fingerprint comparison |
 | `pressling drift COPY REFERENCE` | piece-by-piece comparison, to tell "sped up" from "edited" |
-| `pressling acoustid FILE…` | what each file is by its sound: the MusicBrainz recordings AcoustID links it to, surest first (sends only a fingerprint and the length; needs an AcoustID key) |
+| `pressling acoustid FILE…` | what each file is by its sound: the MusicBrainz recordings AcoustID links it to, surest first (sends only a fingerprint and the length) |
 
 **Library extras**
 
@@ -420,9 +420,9 @@ existing genres, game/TV soundtrack folders.
 - MusicBrainz data is CC0; please keep its 1 request/second limit.
 - VGMdb (game music) blocks automated access; the `vgmdb` client uses a volunteer mirror that is often down.
 - Fingerprints come from [Chromaprint](https://acoustid.org/chromaprint) via ffmpeg.
-- AcoustID (optional): only a fingerprint of a song's first two minutes and its length are sent, at most 3 requests a second, and the
-  answers are kept, so a file is asked about once. A sound AcoustID didn't know is asked about again after a month.
+- AcoustID: only a fingerprint of a song's first two minutes and its length are sent, at most 3 requests a second, and the
+  answers are kept, so a file is asked about once (one AcoustID didn't know, again after a month). Its service is free for non-commercial use only.
 
 ## License
 
-[MIT](https://github.com/Vasco-Alves/pressling/blob/main/LICENSE). Data from Discogs, MusicBrainz and Spotify stays under their own terms.
+[MIT](https://github.com/Vasco-Alves/pressling/blob/main/LICENSE). Data from Discogs, MusicBrainz, AcoustID and Spotify stays under their own terms.

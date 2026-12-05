@@ -25,7 +25,7 @@ import urllib.request
 from . import __version__, config, fpcompare, saving
 
 API = "https://api.acoustid.org/v2/lookup"
-APP_KEY = ""  # Pressling's own application key, from acoustid.org/new-application. An application's key says which program asks, not who: it's public
+APP_KEY = "4XKdcnVtDO"  # Pressling's own application key, from acoustid.org/new-application. An application's key says which program asks, not who: it's public, as AcoustID means it to be
 KEY_SHAPE = re.compile(r"[A-Za-z0-9_-]{4,64}")
 OFF_WORDS = ("", "off", "no", "none", "false", "0")  # what ACOUSTID_KEY can say to turn lookups by sound off (Windows drops a variable set to nothing)
 SECONDS = 120  # what's fingerprinted: the first two minutes, as AcoustID's fpcalc does
@@ -82,7 +82,7 @@ def state():
     if given is not None:
         return f"on, with {where}" if KEY_SHAPE.fullmatch(given) else f"off: {where} doesn't look like an AcoustID key"
     if APP_KEY:
-        return "on"
+        return f"on (it sends only a fingerprint of each song and its length; turn it off in Settings, or with acoustid = false under [curate] in {config.target_path()})"
     return (f"off: no key yet (optional). Register an application at https://acoustid.org/new-application, then put a line ACOUSTID_KEY=its_key "
             f"in {config.env_file()}")
 

@@ -34,7 +34,7 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; "
        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 LAN_COOKIE = "curator_lan"
-PC_ONLY = {"/api/better/swap", "/api/settings/better", "/api/settings", "/api/settings/compare", "/api/settings/extras", "/api/settings/check", "/api/settings/pick", "/api/spotify/check", "/api/spotify/move", "/api/spotify/stream", "/api/spotify/add", "/api/spotify/send", "/api/export/copy", "/api/export/playlists",
+PC_ONLY = {"/api/better/swap", "/api/settings/better", "/api/settings", "/api/settings/compare", "/api/settings/sound", "/api/settings/extras", "/api/settings/check", "/api/settings/pick", "/api/spotify/check", "/api/spotify/move", "/api/spotify/stream", "/api/spotify/add", "/api/spotify/send", "/api/export/copy", "/api/export/playlists",
            "/api/bring/start", "/api/bring/stop", "/api/links/start", "/api/links/stop"}  # choosing folders, writing files elsewhere, fetching songs and signing in to Spotify all happen on the computer
 ACTIONS = {"keep", "genre", "identify", "drop", "recheck", "better", "cover", "flag", "add", "added", "remove", "pick", "stream", "wrong", "game"}
 ANSWERS_CHANGED = "Another program changed your answers at that very moment, so this wasn't saved. Try again."  # `pressling apply`, say, taking away the ones it carried out
@@ -1223,6 +1223,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if route == "/api/settings/compare":
             from . import curate
             return self._json(curate.compare_state())
+        if route == "/api/settings/sound":
+            from . import curate
+            return self._json(curate.sound_state())
         if route == "/api/curate":
             from . import curate
             return self._json(curate.status(self.server))
@@ -1304,7 +1307,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self._let_in():
             return None
         route = self._route()
-        if route not in ("/api/better/swap", "/api/settings/better", "/api/decision", "/api/played", "/api/verified", "/api/settings", "/api/settings/compare", "/api/settings/extras", "/api/settings/check", "/api/settings/pick", "/api/spotify/check", "/api/spotify/move", "/api/spotify/stream", "/api/spotify/add", "/api/spotify/send", "/api/curate", "/api/curate/stop", "/api/export/list", "/api/export/copy", "/api/export/stop", "/api/export/playlists",
+        if route not in ("/api/better/swap", "/api/settings/better", "/api/decision", "/api/played", "/api/verified", "/api/settings", "/api/settings/compare", "/api/settings/sound", "/api/settings/extras", "/api/settings/check", "/api/settings/pick", "/api/spotify/check", "/api/spotify/move", "/api/spotify/stream", "/api/spotify/add", "/api/spotify/send", "/api/curate", "/api/curate/stop", "/api/export/list", "/api/export/copy", "/api/export/stop", "/api/export/playlists",
                          "/api/playlists/new", "/api/playlists/add", "/api/playlists/remove", "/api/playlists/move", "/api/playlists/rename", "/api/playlists/delete", "/api/playlists/import", "/api/playlists/describe",
                          "/api/bring/list", "/api/bring/start", "/api/bring/stop", "/api/links/start", "/api/links/stop", "/api/artist/links"):
             return self._reply(404, b"Not found")
@@ -1362,6 +1365,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if route == "/api/settings/compare":
             from . import curate
             answer = curate.set_compare(self.server, body.get("on"))
+            return self._json(answer, 400 if answer.get("error") else 200)
+        if route == "/api/settings/sound":
+            from . import curate
+            answer = curate.set_sound(self.server, body.get("on"))
             return self._json(answer, 400 if answer.get("error") else 200)
         if route == "/api/settings/extras":
             with self.server.settings_lock:

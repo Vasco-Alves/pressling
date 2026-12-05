@@ -333,8 +333,8 @@ td.num, th.num { text-align: right; }
 .drawer .double-version { grid-template-columns: 2.2em minmax(0, 1fr); } /* the panel is narrow: the length goes under the name */
 .drawer .double-version .len, .drawer .double-version em { grid-column: 2; text-align: left; }
 @media (max-width: 560px) { .double-version { grid-template-columns: 2.2em minmax(0, 1fr); } .double-version .len, .double-version em { grid-column: 2; text-align: left; } }
-.compare-setting { margin-top: 16px; }
-.compare-setting .note { margin-top: 6px; }
+.compare-setting, .sound-setting { margin-top: 16px; }
+.compare-setting .note, .sound-setting .note { margin-top: 6px; }
 .extras-setting { margin-bottom: 14px; }
 .extra-row { display: flex; align-items: flex-start; gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); cursor: pointer; }
 .extra-row input { flex: none; margin-top: 3px; }

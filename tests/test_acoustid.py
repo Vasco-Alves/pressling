@@ -2,10 +2,12 @@
 sound has, and goes in by itself only when that's the file's own name spelled another way; otherwise it waits for a pick, with the version the sound names
 marked. Nothing here reaches AcoustID: its answers are stand-ins."""
 import contextlib
+import http.client
 import io
 import json
 import os
 import sys
+import threading
 import time
 import unittest
 import urllib.error
@@ -64,13 +66,17 @@ class Keys(Base):
             f.write(text)
 
     def test_with_no_key_anywhere_it_says_how_to_get_one(self):
-        self.assertEqual((acoustid.key(), acoustid.on()), ("", False))
-        self.assertIn("acoustid.org/new-application", acoustid.state())
-        self.assertIn(config.env_file(), acoustid.state())
+        with mock.patch.object(acoustid, "APP_KEY", ""):  # a copy of Pressling without one of its own
+            self.assertEqual((acoustid.key(), acoustid.on()), ("", False))
+            self.assertIn("acoustid.org/new-application", acoustid.state())
+            self.assertIn(config.env_file(), acoustid.state())
 
+    @unittest.skipUnless(acoustid.APP_KEY, "this copy of Pressling has no key of its own")
     def test_pressling_has_a_key_of_its_own(self):
-        with mock.patch.object(acoustid, "APP_KEY", "PresslingsOwn"):
-            self.assertEqual((acoustid.key(), acoustid.on(), acoustid.state()), ("PresslingsOwn", True, "on"))
+        self.assertRegex(acoustid.APP_KEY, acoustid.KEY_SHAPE.pattern)
+        self.assertEqual((acoustid.key(), acoustid.on()), (acoustid.APP_KEY, True), "on by itself")
+        self.assertTrue(acoustid.state().startswith("on (it sends only a fingerprint"), acoustid.state())
+        self.assertIn(f"turn it off in Settings, or with acoustid = false under [curate] in {config.target_path()}", acoustid.state())
 
     def test_yours_comes_first(self):
         with mock.patch.object(acoustid, "APP_KEY", "PresslingsOwn"):
@@ -208,16 +214,38 @@ class Names(unittest.TestCase):
         self.assertEqual(curate.version_by_sound(heard(recording("A", "Song (Radio Edit)")), options), "B1|Song (Radio Edit)", "by its name before loosely")
         self.assertEqual(curate.version_by_sound(heard(recording("A", "Song (Radio)")), options), "", "loosely, two versions")
         self.assertEqual(curate.version_by_sound(heard(recording("A", "Song (Club)")), options), "A1|Song (Club Mix)", "loosely, one")
-        self.assertEqual(curate.version_by_sound(heard(recording("A", "Song")), [dict(pos="A", title="Song", artist="A"), dict(pos="B", title="Song (Dub)", artist="A")]), "A|Song",
-                         "the song itself")
+        self.assertEqual(curate.version_by_sound(heard(recording("A", "Song")), [dict(pos="A", title="Song", artist="A"), dict(pos="B", title="Song (T Edit)", artist="A")]), "",
+                         "a bare title doesn't say which version: MusicBrainz lists DJ E.B.O.'s One More (T Edit) as One More")
+        self.assertEqual(curate.version_by_sound(heard(recording("A", "Song (radio edit)"), recording("A", "Song")), options), "B1|Song (Radio Edit)",
+                         "as sure of a bare title, which says nothing of the version")
         self.assertEqual(curate.version_by_sound(heard(recording("B", "Song (Club Mix)")), options), "", "another artist's song of that name")
         self.assertEqual(curate.version_by_sound(heard(recording("A", "Song (Club Mix)"), recording("A", "Song (Radio Edit)")), options), "", "two as sure, two versions")
+        self.assertEqual(curate.version_by_sound(heard(recording("A", "Song (Remastered Club Mix)")), options), "A1|Song (Club Mix)", "a remaster is the same recording")
+        self.assertEqual(curate.version_by_sound(heard(recording("A", "Song (2013 Remaster)")), [dict(pos="A", title="Song", artist="A"), dict(pos="B", title="Song (T Edit)", artist="A")]), "",
+                         "a title that only says it was remastered names no version")
 
     def test_the_logs_note(self):
         heard = acoustid.heard(answer((0.97, [recording("A", "Song")])))
         self.assertTrue(curate.sound_note(heard, "A", "Song (Original Mix)").startswith("its sound agrees (AcoustID): https://musicbrainz.org/recording/"))
-        self.assertTrue(curate.sound_note(heard, "A", "Song (Club Mix)").startswith('by its sound, AcoustID says "A - Song": '))
+        self.assertTrue(curate.sound_note(heard, "A", "Song (Club Mix)").startswith("its sound is this song, AcoustID doesn't say which version: https://musicbrainz.org/recording/"),
+                        "MusicBrainz lists edits under the song's bare title")
         self.assertEqual(curate.sound_note([], "A", "Song"), "")
+
+    def test_a_name_spelled_another_way_still_agrees(self):  # in a library of a thousand songs, nearly one in five of the notes that said otherwise were only these
+        note = lambda artist, title, *recs: curate.sound_note(acoustid.heard(answer((0.97, recs))), artist, title).split(": http")[0]  # noqa: E731
+        agrees = "its sound agrees (AcoustID)"
+        self.assertEqual(note("Baby Doc & The Dentist", "Mantra (The Hardfloor Remix)", recording("Baby Doc and the Dentist", "Mantra (Hardfloor remix)")), agrees, "the mix named loosely")
+        self.assertEqual(note("Analoge Dynamix", "The Tone", recording("Analog Dynamix", "The Tone")), agrees, "the artist a letter apart")
+        self.assertEqual(note("Page Master", "Platonic Rain", recording("The Pagemaster", "Platonic Rain")), agrees, "with The in front")
+        self.assertEqual(note("Accuface", "Millenium Bug (Crash Mix)", recording("Accuface", "Millenium Bug (Remastered Crash Mix)")), agrees, "a remaster is the same recording")
+        self.assertEqual(note("Accuface", "Millenium Bug", recording("Accuface", "Millenium Bug (Remastered Original Mix)")), agrees)
+        self.assertEqual(note("Genlog", "Eiskalt (Remastered)", recording("Genlog", "Eiskalt")), agrees)
+        self.assertEqual(note("A", "Song (Remastered)", recording("A", "Song (Remastered)")), agrees)
+        self.assertEqual(note("A", "Song (2025 Remastered Version)", recording("A", "Song (Club Mix)")), 'by its sound, AcoustID says "A - Song (Club Mix)"', "the original remastered isn't the Club Mix")
+        self.assertEqual(note("ABC", "Song", recording("ABD", "Song")), 'by its sound, AcoustID says "ABD - Song"', "a short name a letter apart is another")
+        self.assertEqual(note("A", "Song (Original Radio Edit)", recording("A", "Song (original)")), 'by its sound, AcoustID says "A - Song (original)"', "the original isn't its radio edit")
+        self.assertEqual(note("A", "Song (Radio Version)", recording("A", "Song"), recording("A", "Song (On Air Mix)")), 'by its sound, AcoustID says "A - Song (On Air Mix)"',
+                         "another version it names comes before the bare title")
 
 
 class Curating(WithDiscogs):
@@ -384,6 +412,66 @@ class Curating(WithDiscogs):
         self.assertEqual(done["added"], 0)
         self.assertIn('You said "E - Mine"', entry["why"])
         self.assertNotIn("options", entry, "not looked up under the sound's name")
+
+
+class TheSwitch(Base):
+    """Settings' switch for it: on unless you say no, and only offered where it can work."""
+    def setUp(self):
+        super().setUp()
+        self.server = webapp.Server(("127.0.0.1", 0), webapp.Handler)
+        self.server.settings_lock = threading.Lock()
+        self.port = self.server.server_address[1]
+        self.server.collection, self.server.hosts = webapp.Collection(webapp.app_paths()), {f"127.0.0.1:{self.port}"}
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        for patcher in (mock.patch.object(acoustid, "key", return_value="TestKey1"), mock.patch.object(curate, "has_chromaprint", return_value=True)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def call(self, method, route, body=None, headers=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.request(method, route, body=None if body is None else json.dumps(body), headers={"Content-Type": "application/json", **(headers or {})})
+        r = c.getresponse()
+        raw = r.read()
+        c.close()
+        return r.status, json.loads(raw) if raw.startswith(b"{") else raw
+
+    def saved(self):
+        with open(self.cfg, encoding="utf-8") as f:
+            return f.read()
+
+    def test_it_starts_on(self):
+        self.assertEqual(self.call("GET", "/api/settings/sound"), (200, dict(available=True, on=True)))
+
+    def test_the_page_offers_it_only_where_it_can_work(self):
+        with mock.patch.object(acoustid, "key", return_value=""):
+            self.assertEqual(self.call("GET", "/api/settings/sound")[1]["available"], False, "no key, or ACOUSTID_KEY=off")
+        with mock.patch.object(curate, "has_chromaprint", return_value=False):
+            self.assertEqual(self.call("GET", "/api/settings/sound")[1]["available"], False, "no fingerprints without chromaprint")
+
+    def test_turning_it_off_is_saved_and_takes_effect(self):
+        self.assertEqual(self.call("POST", "/api/settings/sound", dict(on=False)), (200, dict(on=False)))
+        self.assertIn("acoustid = false", self.saved())
+        self.assertFalse(acoustid.on())
+        config.load(self.cfg)
+        self.assertFalse(acoustid.on(), "still off after a restart")
+
+    def test_and_on_again(self):
+        self.call("POST", "/api/settings/sound", dict(on=False))
+        self.assertEqual(self.call("POST", "/api/settings/sound", dict(on=True)), (200, dict(on=True)))
+        self.assertIn("acoustid = true", self.saved())
+        self.assertTrue(acoustid.on())
+
+    def test_only_true_or_false_will_do(self):
+        for wrong in ("false", 0, None, []):
+            with self.subTest(wrong):
+                self.assertEqual(self.call("POST", "/api/settings/sound", dict(on=wrong))[0], 400)
+        self.assertNotIn("acoustid", self.saved())
+
+    def test_another_site_cant_change_it(self):
+        self.assertEqual(self.call("POST", "/api/settings/sound", dict(on=False), headers={"Origin": "http://evil.example"})[0], 403)
+        self.assertNotIn("acoustid", self.saved())
 
 
 if __name__ == "__main__":

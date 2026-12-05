@@ -134,7 +134,7 @@ it found in `curated.json` next to the log. That's a first pass. These steps are
 5. **Not found** — retry `resolve` with the file's existing tags as search terms, and under the name its sound has:
    `pressling acoustid FILE` lists the MusicBrainz recordings AcoustID links the file to, surest first (`score`), with how many
    people linked each (`sources`). That's a name to search under, not proof: people link sounds by hand, and `pressling doctor`
-   says whether there's a key. Then `pressling other items.json out.json` (MusicBrainz, then official "Provided to YouTube by …" uploads from auto-generated "- Topic" channels —
+   says whether it's on. Then `pressling other items.json out.json` (MusicBrainz, then official "Provided to YouTube by …" uploads from auto-generated "- Topic" channels —
    their ℗ year is usually the original year). Game and film music: see **Game and film songs** below (`pressling game FILE`
    shows the card Curate would make; `pressling ost` looks up a list of soundtrack files on Discogs).
 6. **Covers** — the primary image of the regular release. Skip promo / test pressing / white label / mispress
@@ -161,7 +161,8 @@ Curate decides on names and lengths, and only checks that a file plays all the w
 1. **Tags and metadata.** Compare artist, title and mix, album, year and genre with the Discogs record, as in step 3 above.
 2. **Cover.** Check it's the right image, as in step 6 above.
 3. **The audio.** Confirm it's that version with `pressling videos` or `pressling same`. The log's notes may say what AcoustID heard:
-   "its sound agrees" is one more piece of evidence for it; "by its sound, AcoustID says …" names something else, so look closer.
+   "its sound agrees" is one more piece of evidence for it; "its sound is this song" says no more than that (MusicBrainz often lists an edit
+   under the song's bare title); "by its sound, AcoustID says …" names something else, so look closer.
 4. **A better copy.** Look for one: see **Better copies**.
 5. **On Spotify?** If they use it, Check Spotify keeps its likely matches in `spotify_search.json` next to the log. Those are by name and length only, because Spotify gives apps no audio.
    Before saying a song is the same recording, compare it with the official upload ("Provided to YouTube by …"): `pressling same YOUR_FILE "<its link>"`.
@@ -389,6 +390,12 @@ JSON-aware tool: if it stops being valid JSON, the page refuses to save answers 
   "(CLASSIC 1994)", catalog numbers and "320 Kbps". None of it belongs in tags or filenames.
 - **Mislabels.** Trance tracks are often uploaded under famous DJs' names. Fingerprint against official uploads
   before trusting an artist you can't find.
+- **What AcoustID hears.** Over a library of 1,032 verified songs, AcoustID knew 596 (58%) and agreed with 493 of
+  those (83%). What it said otherwise was mostly naming: MusicBrainz lists edits under the song's bare title (DJ E.B.O.'s
+  One More (T Edit) is "One More" there), prints credits its own way ("Wink" for Josh Wink, "Hiscore" for High Score)
+  and files game music under its composers. A few sounds were linked to the wrong recording by hand (House Of
+  Insanity's Make A Start as a self-help audiobook's Track02). So what it says is a reason to look closer, never to
+  hold a song back, and a version is marked from its sound only when the recording's title names one.
 - **Special pressings.** Promos, test pressings and mispresses can have different tracklists and images;
   take album and cover from the regular release. What most pressings call a record, it is: `resolve` reads what the
   record's other pressings of that very title from its first years say they are. Eli Brown's Believe has three tracks,
