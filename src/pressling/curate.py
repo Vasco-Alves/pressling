@@ -594,7 +594,7 @@ class Run:
         self.looked, self.stopped = 0, False
         self.covers, self.writer, self.history, self.library_keys = None, None, {}, {}
         self.comparing, self.fetch_fails, self.said = False, 0, ""
-        self.hearing, self.hear_fails, self.heard_now, self.sound_cache = False, 0, {}, None  # AcoustID: asked or not this run, failures in a row, what it said of each song
+        self.hearing, self.hear_fails, self.heard_now, self.asked_now, self.sound_cache = False, 0, {}, {}, None  # AcoustID: asked or not this run, failures in a row, what it said of each song and when
         self.brought, self.list_genres, self.spellings = None, None, None  # songs Bring to local fetched, the genres in your Spotify playlists, how your library spells its artists: read when first needed
         self.last_dup = None  # the song of yours the last write found already there
 
@@ -750,16 +750,24 @@ class Run:
             return dict(known, match=dict(url=outcome["match"]["url"], option=version_on_video(outcome["match"], found["options"])))
         return None if outcome["failed"] or outcome["stopped"] or outcome["unreadable"] else known  # one that couldn't be compared gets another go next time
 
+    def _kept_sound(self, key, size):
+        """What AcoustID said of this file before, kept with the waiting song. None if nothing was, or the file has changed since."""
+        kept = (self.songs.get(key) or {}).get("sound")
+        return kept if isinstance(kept, dict) and kept.get("size") == size and isinstance(kept.get("heard"), list) else None
+
     def _by_sound(self, key, item):
         """What AcoustID says this song is: the recordings it heard ([] when it doesn't know the sound), or None when it wasn't asked. A file is asked about
-        once: what it said waits with the song, and it's asked again only when the file changes."""
+        once: what it said waits with the song, and it's asked again when the file changes, or after a month if AcoustID didn't know the sound."""
         try:
             size = os.path.getsize(item["src"])
         except OSError:
             return None
-        kept = (self.songs.get(key) or {}).get("sound")
-        if isinstance(kept, dict) and kept.get("size") == size and isinstance(kept.get("heard"), list):
-            return [h for h in kept["heard"] if isinstance(h, dict) and all(isinstance(h.get(k), str) for k in ("artist", "title", "link")) and isinstance(h.get("score"), (int, float))]
+        kept = self._kept_sound(key, size)
+        if kept is not None:
+            heard = [h for h in kept["heard"] if isinstance(h, dict) and all(isinstance(h.get(k), str) for k in ("artist", "title", "link")) and isinstance(h.get("score"), (int, float))]
+            asked = kept.get("asked")
+            if heard or not self.hearing or (isinstance(asked, (int, float)) and time.time() - asked < acoustid.ASK_AGAIN_S):  # people add to AcoustID every day
+                return heard
         if key in self.heard_now:  # asked already this run (None: it couldn't be, and isn't asked again till the next)
             return self.heard_now[key]
         if not self.hearing:
@@ -770,7 +778,7 @@ class Run:
         except Exception:  # noqa: BLE001  this is extra: it never costs a song its place on the list
             got = {"error": "it went wrong"}
         if "error" not in got:
-            self.hear_fails, self.heard_now[key] = 0, got["heard"]
+            self.hear_fails, self.heard_now[key], self.asked_now[key] = 0, got["heard"], int(time.time())
             return got["heard"]
         self.heard_now[key] = None
         if "api key" in got["error"].lower() or "application" in got["error"].lower():
@@ -792,8 +800,10 @@ class Run:
             return None
         if heard is None:
             return None
+        asked = self.asked_now.get(key) or (self._kept_sound(key, size) or {}).get("asked")  # when AcoustID last said: a sound it didn't know is asked about again a month on
         options = [o for o in found.get("options") or [] if isinstance(o, dict)] if found and _versions_to_pick(found) else []
-        return dict(size=size, heard=heard[:3], option=version_by_sound(heard, options, found.get("artist") or "") if options else "")
+        return dict(size=size, heard=heard[:3], option=version_by_sound(heard, options, found.get("artist") or "") if options else "",
+                    asked=asked if isinstance(asked, (int, float)) else int(time.time()))
 
     def _found_by_sound(self, key, item, used, found):
         """A song its name found nothing for, looked up under the names AcoustID gives its sound, surest first. What's found that way says so

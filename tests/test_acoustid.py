@@ -14,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import _no_real_settings  # noqa: E402,E702,F401  first of all: keeps the tests away from your own settings, music and token
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
-from pressling import acoustid, config, curate  # noqa: E402
+from pressling import acoustid, config, curate, webapp  # noqa: E402
 from test_apply import Base  # noqa: E402
 from test_curate import KEY, LENGTH, WithDiscogs  # noqa: E402
 from test_webapp import write_mp3  # noqa: E402
@@ -315,6 +315,24 @@ class Curating(WithDiscogs):
         self.run_it()
         self.run_it()
         self.assertEqual(self.asked, ["C - Something.mp3"], "what it said waits with the song")
+
+    def test_a_waiting_song_acoustid_didnt_know_is_asked_about_again_a_month_on(self):
+        key = KEY.format("C - Something")
+        self.file("C - Something")
+        self.run_it()
+        self.run_it()
+        self.assertEqual((self.asked, self.waiting()[key]["sound"]["heard"]), (["C - Something.mp3"], []), "not again within the month")
+        path = webapp.curated_path(self.paths)
+        with open(path, encoding="utf-8") as f:
+            kept = json.load(f)
+        kept["songs"][key]["sound"]["asked"] -= acoustid.ASK_AGAIN_S
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(kept, f)
+        self.sounds_like("C - Something", recording("D", "Unknown Song"))  # people add to AcoustID every day
+        self.run_it()
+        self.run_it()
+        self.assertEqual(self.asked, ["C - Something.mp3"] * 2, "a month on, once more, and what it says then is kept")
+        self.assertEqual(self.waiting()[key]["sound"]["heard"][0]["title"], "Unknown Song")
 
     def test_with_no_key_nothing_is_asked(self):
         self.file("A - Sandstrom")
