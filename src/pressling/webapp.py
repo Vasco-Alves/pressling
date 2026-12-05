@@ -763,6 +763,11 @@ class Collection:
                 waiting["audio"] = dict(strong=True, url=match["url"], option=str(match.get("option") or ""))
             elif heard.get("size") == st.st_size and "match" not in heard and type(heard.get("tried")) is int and heard["tried"] > 0:
                 waiting["audio"] = dict(strong=False, tried=heard["tried"])
+            sound = held.get("sound") if isinstance(held.get("sound"), dict) else {}
+            by_sound = [h for h in sound.get("heard") or [] if isinstance(h, dict) and re.fullmatch(r"https://musicbrainz\.org/recording/[0-9a-f-]{36}", str(h.get("link", "")))]
+            if sound.get("size") == st.st_size and by_sound:  # what AcoustID says it is, by its sound: a link to the recording on MusicBrainz
+                waiting["sound"] = dict(artist=str(by_sound[0].get("artist") or ""), title=str(by_sound[0].get("title") or ""), link=by_sound[0]["link"],
+                                        option=str(sound.get("option") or ""))
         hit = self.hits.get(key) if area != "library" and not song["done"] else None
         if hit and re.fullmatch(r"[A-Za-z0-9]{10,40}", str(hit.get("id", ""))):
             song["checks"].append(dict(kind="spotify", why=spotify_words(hit), link=f"https://open.spotify.com/track/{hit['id']}"))

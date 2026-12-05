@@ -37,15 +37,7 @@ _tok = [None]
 
 def _token_from_file():
     """The DISCOGS_TOKEN line of the .env file next to your settings, if there is one. Nothing else in that file is read."""
-    try:
-        with open(config.env_file(), encoding="utf-8-sig") as f:  # Notepad can add a byte-order mark
-            for line in f:
-                m = re.match(r"\s*(?:export\s+)?DISCOGS_TOKEN\s*=\s*(.*?)\s*$", line)
-                if m:
-                    return m[1].strip("\"'“”‘’ ") or None
-    except (OSError, ValueError):
-        pass
-    return None
+    return config.env_value("DISCOGS_TOKEN") or None
 
 
 def token():

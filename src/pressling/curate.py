@@ -9,6 +9,11 @@ are never changed, and every write is logged.
 With comparing audio turned on, To check also says when a file is strongly the same recording as a video on its record. That's for you to
 weigh: a video can be mislabelled, so nothing goes in because of it.
 
+With an AcoustID key (acoustid.py), Curate also asks what a song is by its sound. A song whose name finds nothing is looked up under the name its
+sound has; it goes in by itself only when that's the file's own name spelled another way, and otherwise waits for you to pick the version. On
+To check, the version the sound names is marked, and an added song's notes say whether its sound agrees. People link sounds to recordings by
+hand, and they can be wrong, so here too the sound is evidence and not a decision.
+
 Game and film music never goes in by itself either: Curate leaves a card on To check saying how it would go in, for you to pick (games.py).
 """
 import collections
@@ -27,7 +32,7 @@ import time
 import urllib.error
 import urllib.parse
 
-from . import apply, config, discogs, folders, fpcompare, games, genres, keys, parse, resolve, saving, tagwriter, videos, webapp
+from . import acoustid, apply, config, discogs, folders, fpcompare, games, genres, keys, parse, resolve, saving, tagwriter, videos, webapp
 
 MAX_GAP_S = 20  # how far a file's length may be from the record's. Past it the file may be another edit (on a real library, the first wrong match came at 55 s)
 DECODE_TIMEOUT_S = 120  # a song takes about a second to play through
@@ -38,6 +43,8 @@ CHECKED_ON_THE_PAGE = "you checked it on the page"  # how the page's Looks right
 SAVE_EVERY = 10  # songs between saves of what's waiting, so a run that's cut off loses little
 GIVE_UP_AFTER = 3  # lookups failing in a row before the network is assumed to be down
 STOP_FETCHING_AFTER = 5  # videos failing in a row before comparing is given up for the run
+STOP_HEARING_AFTER = 3  # AcoustID lookups failing in a row before it's given up for the run
+SPELLED_APART = (5, 10)  # titles this long or longer may be a letter apart and still be one name, and two from the second ("Sandstrom" is Sandstorm)
 NOT_CURATABLE = "Only MP3, FLAC and M4A files can be curated for now."
 NOT_LOOKED_UP = {
     "mix": "Looks like a DJ mix or a full album, so it wasn't looked up.",
@@ -176,6 +183,10 @@ def _year_in(value):
 
 def judge(item, found):
     """Why this song shouldn't go in with nobody double-checking, in words for the person. "" means the evidence is enough."""
+    heard = found.get("by_sound")
+    if heard and not heard.get("agrees"):  # found under the name AcoustID gives its sound, not the file's: a sound can be linked to the wrong recording
+        said = f"Its name found nothing on Discogs, but by its sound it's {heard['artist']} - {heard['title']} (AcoustID)"
+        return f"{said}: {_reasons(found)}." if found["status"] == "dup" else f"{said}. Discogs has that, so pick the version if it's right."
     if found["status"] != "ready":
         return _reasons(found)
     how, gap, title = found.get("how") or "", found.get("dur_diff"), found.get("title") or ""
@@ -214,14 +225,23 @@ def compare_on():
     return config.get("curate", "compare_audio", False) is True
 
 
-def can_compare():
-    """Comparing needs yt-dlp, and an ffmpeg that can make fingerprints."""
+def has_chromaprint():
+    """Whether ffmpeg can make fingerprints."""
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         return False
     try:
-        muxers = subprocess.run([ffmpeg, "-hide_banner", "-muxers"], capture_output=True, text=True, errors="replace", timeout=20, creationflags=folders.NO_WINDOW).stdout
-        return "chromaprint" in muxers and subprocess.run([config.ytdlp_python(), "-I", "-c", "import yt_dlp"], capture_output=True, timeout=30, creationflags=folders.NO_WINDOW).returncode == 0
+        return "chromaprint" in subprocess.run([ffmpeg, "-hide_banner", "-muxers"], capture_output=True, text=True, errors="replace", timeout=20, creationflags=folders.NO_WINDOW).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def can_compare():
+    """Comparing needs yt-dlp, and an ffmpeg that can make fingerprints."""
+    if not has_chromaprint():
+        return False
+    try:
+        return subprocess.run([config.ytdlp_python(), "-I", "-c", "import yt_dlp"], capture_output=True, timeout=30, creationflags=folders.NO_WINDOW).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
 
@@ -247,6 +267,65 @@ def version_on_video(video, options):
         return option_id(named[0])
     timed = [o for o in named or options if video.get("duration") and resolve.secs(o["dur"]) and abs(resolve.secs(o["dur"]) - video["duration"]) <= videos.STRONG_WITHIN_S]
     return option_id(timed[0]) if len(timed) == 1 else ""
+
+
+def letters_apart(a, b):
+    """How many letters two spellings are apart: one left out, one added, one changed, or two the wrong way round each count as one."""
+    before, last = None, list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        now = [i] + [0] * len(b)
+        for j, y in enumerate(b, 1):
+            now[j] = min(last[j] + 1, now[j - 1] + 1, last[j - 1] + (x != y))
+            if i > 1 and j > 1 and x == b[j - 2] and a[i - 2] == y:
+                now[j] = min(now[j], before[j - 2] + 1)
+        before, last = last, now
+    return last[-1]
+
+
+def sound_agrees(item, heard):
+    """Is what AcoustID heard the song the file names, only spelled another way? The same artist, and the same title but for a letter (two in a long
+    one), with the same numbers in it: "Sandstrom" is Sandstorm, "Sogn" isn't Song (too short to tell) and "Song 2" isn't Song. Discogs's search can
+    miss a name spelled another way."""
+    if not (item.get("artist") and same_artist(item["artist"], heard["artist"])):
+        return False
+    mine, theirs = (resolve.plain(resolve._no_notes(title)) for title in (item.get("title"), heard["title"]))
+    if not (mine and theirs) or re.sub(r"\D", "", mine) != re.sub(r"\D", "", theirs):
+        return False
+    shortest = min(len(mine), len(theirs))
+    return letters_apart(mine, theirs) <= (0 if shortest < SPELLED_APART[0] else 1 if shortest < SPELLED_APART[1] else 2)
+
+
+def _surest(heard):
+    """The recordings AcoustID is surest of: its best match, and any about as sure."""
+    return [h for h in heard if h["score"] >= heard[0]["score"] - 0.05] if heard else []
+
+
+def _names_version(heard_title, track_title, loosely=False):
+    """Does a recording's title on MusicBrainz name this version on the record? One with no mix in its title is the song itself, or its original mix."""
+    mix = resolve.paren(heard_title)
+    if not mix:
+        return resolve.names_the_mix("Original Mix", track_title)
+    return resolve.mix_matches(mix, track_title) if loosely else resolve.names_the_mix(mix, track_title)
+
+
+def version_by_sound(heard, options, artist=""):
+    """The version on the record (its id) that the recordings AcoustID is surest of name, if they name exactly one: by its name, else loosely. "" if not."""
+    for loosely in (False, True):
+        named = {option_id(o) for h in _surest(heard) for o in options
+                 if resolve.same_title(o["title"], h["title"]) and same_artist(h["artist"], o.get("artist") or artist) and _names_version(h["title"], o["title"], loosely)}
+        if named:
+            return named.pop() if len(named) == 1 else ""
+    return ""
+
+
+def sound_note(heard, artist, title):
+    """The log's note on what AcoustID says a song going in is: that its sound agrees, or what it says instead. "" when it didn't know the sound."""
+    if not heard:
+        return ""
+    agrees = next((h for h in _surest(heard) if same_artist(h["artist"], artist) and resolve.same_title(title, h["title"]) and _names_version(h["title"], title)), None)
+    if agrees:
+        return f"its sound agrees (AcoustID): {agrees['link']}"
+    return f'by its sound, AcoustID says "{heard[0]["artist"]} - {heard[0]["title"]}": {heard[0]["link"]}'
 
 
 def _heard(entry):
@@ -515,6 +594,7 @@ class Run:
         self.looked, self.stopped = 0, False
         self.covers, self.writer, self.history, self.library_keys = None, None, {}, {}
         self.comparing, self.fetch_fails, self.said = False, 0, ""
+        self.hearing, self.hear_fails, self.heard_now, self.sound_cache = False, 0, {}, None  # AcoustID: asked or not this run, failures in a row, what it said of each song
         self.brought, self.list_genres, self.spellings = None, None, None  # songs Bring to local fetched, the genres in your Spotify playlists, how your library spells its artists: read when first needed
         self.last_dup = None  # the song of yours the last write found already there
 
@@ -595,13 +675,15 @@ class Run:
 
     # ---------------- one song ----------------
 
-    def hold(self, key, why, found=None, retry=False, said="", audio=None):
+    def hold(self, key, why, found=None, retry=False, said="", audio=None, sound=None):
         old = self.songs.get(key) or {}
         entry = {"why": _no_token_in(why)}
         if audio:
             entry["audio"] = audio
+        if sound:
+            entry["sound"] = sound  # what AcoustID says it is
         if found is None:  # a blip or a failed write says nothing about the song: what was found before still stands
-            entry.update({k: old[k] for k in ("options", "record", "said", "audio") if k in old})
+            entry.update({k: old[k] for k in ("options", "record", "said", "audio", "sound") if k in old})
         elif _versions_to_pick(found):
             entry["options"] = [dict(o, id=o.get("id") or option_id(o)) for o in found["options"]]
             entry["record"] = {k: found.get(k) or "" for k in ("discogs", "release_title", "labels", "album", "year", "genre", "cover_url")}
@@ -668,6 +750,80 @@ class Run:
             return dict(known, match=dict(url=outcome["match"]["url"], option=version_on_video(outcome["match"], found["options"])))
         return None if outcome["failed"] or outcome["stopped"] or outcome["unreadable"] else known  # one that couldn't be compared gets another go next time
 
+    def _by_sound(self, key, item):
+        """What AcoustID says this song is: the recordings it heard ([] when it doesn't know the sound), or None when it wasn't asked. A file is asked about
+        once: what it said waits with the song, and it's asked again only when the file changes."""
+        try:
+            size = os.path.getsize(item["src"])
+        except OSError:
+            return None
+        kept = (self.songs.get(key) or {}).get("sound")
+        if isinstance(kept, dict) and kept.get("size") == size and isinstance(kept.get("heard"), list):
+            return [h for h in kept["heard"] if isinstance(h, dict) and all(isinstance(h.get(k), str) for k in ("artist", "title", "link")) and isinstance(h.get("score"), (int, float))]
+        if key in self.heard_now:  # asked already this run (None: it couldn't be, and isn't asked again till the next)
+            return self.heard_now[key]
+        if not self.hearing:
+            return None
+        self.progress(name=f"Listening for what it is: {item['file']}")
+        try:
+            got = acoustid.lookup(item["src"], item.get("secs"), self.sound_cache, self.stopping)
+        except Exception:  # noqa: BLE001  this is extra: it never costs a song its place on the list
+            got = {"error": "it went wrong"}
+        if "error" not in got:
+            self.hear_fails, self.heard_now[key] = 0, got["heard"]
+            return got["heard"]
+        self.heard_now[key] = None
+        if "api key" in got["error"].lower() or "application" in got["error"].lower():
+            self.hearing = False
+            self.also(f"AcoustID turned the key down ({got['error']}), so songs weren't looked up by their sound.")
+        elif got["error"] != acoustid.NO_FINGERPRINT:  # a file ffmpeg can't read says nothing about AcoustID
+            self.hear_fails += 1
+            if self.hear_fails >= STOP_HEARING_AFTER:
+                self.hearing = False
+                self.also("AcoustID couldn't be reached, so songs weren't looked up by their sound this time.")
+        return None
+
+    def _sound_kept(self, key, item, found):
+        """What AcoustID says a waiting song is, to keep with it: what it heard, and the version on the record that names, if one does. None if it wasn't asked."""
+        heard = self._by_sound(key, item)
+        try:
+            size = os.path.getsize(item["src"])
+        except OSError:
+            return None
+        if heard is None:
+            return None
+        options = [o for o in found.get("options") or [] if isinstance(o, dict)] if found and _versions_to_pick(found) else []
+        return dict(size=size, heard=heard[:3], option=version_by_sound(heard, options, found.get("artist") or "") if options else "")
+
+    def _found_by_sound(self, key, item, used, found):
+        """A song its name found nothing for, looked up under the names AcoustID gives its sound, surest first. What's found that way says so
+        (found["by_sound"]), and whether it's the file's own name spelled another way: judge lets only that in by itself."""
+        tried = {(resolve.plain(used.get("search_artist")), resolve.plain(used.get("search_title")))}
+        for heard in (self._by_sound(key, item) or [])[:3]:
+            if not heard["artist"]:
+                continue
+            agrees = sound_agrees(item, heard)
+            if agrees:  # the file's own song as MusicBrainz spells it: the mix and the notes are still the file's
+                base = resolve._no_notes(heard["title"]).strip()
+                reading = dict(with_names(item, heard["artist"], f"{base} ({item['mix']})" if item.get("mix") else base), noted=[*name_notes(item.get("title")), *(item.get("extra") or [])])
+            else:
+                reading = with_names(item, heard["artist"], heard["title"])
+            names = (resolve.plain(reading.get("search_artist")), resolve.plain(reading.get("search_title")))
+            if names in tried or not all(names):
+                continue
+            tried.add(names)
+            again = resolve.resolve(reading, dict(self.history), self.library_keys)
+            if again["status"] != "notfound":
+                return reading, dict(again, by_sound=dict(heard, agrees=agrees))
+        return used, found
+
+    def _sound_said(self, key, item, found):
+        """The log's note on what AcoustID says a song going in is ("" when it wasn't asked, or didn't know the sound)."""
+        heard = found.get("by_sound")
+        if heard:
+            return f'found by its sound, as "{heard["artist"]} - {heard["title"]}" (AcoustID): {heard["link"]}'
+        return sound_note(self._by_sound(key, item) or [], found["artist"], found["title"])
+
     def _judged(self, key, item, said=""):
         """Look the song up, then add it or leave it waiting. True once what you said has been dealt with: the song went in, or it waits with your words kept for the next run."""
         entry = None if said else self._brought(item)
@@ -675,6 +831,8 @@ class Run:
             item = spotify_spelling(item, entry)
         used, found = lookup(item, self.history, self.library_keys)
         self.looked += 1
+        if found["status"] == "notfound" and not said and not entry:  # what you said it is, and Spotify's name for a song brought from there, come before the sound's
+            used, found = self._found_by_sound(key, item, used, found)
         why = judge(used, found)
         if entry and found.get("status") == "dup":
             heard = self._brought_again(key, item, found, entry)
@@ -689,7 +847,7 @@ class Run:
             if self._as_brought(key, item, found, why, entry) is not None:
                 return True
         if why:
-            self.hold(key, f'You said "{said}". {why}' if said else why, found, said=said, audio=self._compare(key, used, found))
+            self.hold(key, f'You said "{said}". {why}' if said else why, found, said=said, audio=self._compare(key, used, found), sound=self._sound_kept(key, item, found))
             return True
         how = found.get("how") or ""
         gap = found.get("dur_diff")
@@ -705,7 +863,7 @@ class Run:
         found = dict(found, artist=self._as_library_writes(found["artist"]))
         remastered = next((n for n in (*name_notes(used.get("title")), *(used.get("extra") or [])) if keys.unmastered(n) != n.strip()), "")
         remaster = f'the record\'s recording, remastered ("{remastered}" in its name)' if remastered else ""
-        if self.add(key, item, found, [f"{AUTO_NOTE}: {how}, {length}", remaster, *found.get("notes", []), toss], said):
+        if self.add(key, item, found, [f"{AUTO_NOTE}: {how}, {length}", self._sound_said(key, item, found), remaster, *found.get("notes", []), toss], said):
             if not toss:
                 self.history.setdefault(resolve.norm(found["artist"]), found["genre"])  # a genre nobody has judged doesn't decide the next song's
             return True
@@ -922,7 +1080,8 @@ class Run:
             return
         used, found = lookup(item, self.history, self.library_keys)
         self.looked += 1
-        self.hold(key, f"{why} {'Pick the version it is, or say what it really is.' if _versions_to_pick(found) else 'Say what it really is.'}", found, audio=self._compare(key, used, found))
+        self.hold(key, f"{why} {'Pick the version it is, or say what it really is.' if _versions_to_pick(found) else 'Say what it really is.'}", found, audio=self._compare(key, used, found),
+                  sound=self._sound_kept(key, item, found))
 
     def _pick(self, key, item, answer):
         """You said which version on the record this is, or how a game song goes in. True once the answer has been dealt with."""
@@ -940,7 +1099,11 @@ class Run:
         heard = _heard(old)
         match = heard.get("match") if isinstance(heard.get("match"), dict) else {}
         same = f"same recording as a video on the record: {match['url']}" if match.get("url") and match.get("option") in ("", option["id"]) and heard.get("size") == os.path.getsize(item["src"]) else ""
-        return self.add(key, item, dict(record, artist=option["artist"], title=option["title"]), [f"{PICK_NOTE} from the versions on the record", same, toss])
+        sound = old.get("sound") if isinstance(old.get("sound"), dict) else {}
+        heard = [h for h in sound.get("heard") or [] if isinstance(h, dict) and h.get("link") and isinstance(h.get("title"), str)]
+        named = next((h for h in heard if resolve.same_title(option["title"], h["title"])), heard[0]) if heard else None
+        agrees = f"its sound agrees (AcoustID): {named['link']}" if named and sound.get("option") == option["id"] and sound.get("size") == os.path.getsize(item["src"]) else ""
+        return self.add(key, item, dict(record, artist=option["artist"], title=option["title"]), [f"{PICK_NOTE} from the versions on the record", same, agrees, toss])
 
     # ---------------- a whole run ----------------
 
@@ -954,6 +1117,15 @@ class Run:
         if can_compare():
             return True
         self.said = "Comparing audio is on, but it needs yt-dlp and an ffmpeg with chromaprint, so it was skipped."
+        return False
+
+    def _will_hear(self):
+        """Whether songs are looked up by their sound this run (a preview too: it can change what goes in)."""
+        if not acoustid.on():
+            return False
+        if has_chromaprint():
+            return True
+        self.also("Songs weren't looked up by their sound: AcoustID needs an ffmpeg with chromaprint.")
         return False
 
     def go(self):
@@ -975,6 +1147,7 @@ class Run:
         except OSError as ex:
             raise Stop(f"A working folder can't be made ({ex.strerror or ex}). Nothing was changed.") from ex
         self.comparing = self._will_compare()
+        self.hearing, self.sound_cache = self._will_hear(), os.path.join(paths["cache"], "acoustid")
         if self.dry:
             return self._go(folders)
         with _OneAtATime(os.path.join(os.path.dirname(paths["log"]), "curate.lock")):

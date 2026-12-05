@@ -14,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import _no_real_settings  # noqa: E402,E702,F401  first of all: keeps the tests away from your own settings, music and token
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
-from pressling import config, discogs  # noqa: E402
+from pressling import acoustid, config, discogs  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GUARD = "sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import _no_real_settings"
@@ -56,18 +56,22 @@ class NoRealSettings(unittest.TestCase):
             discogs.token()
         self.assertIn("No Discogs token found", str(stopped.exception))
 
+    def test_nothing_is_looked_up_by_its_sound(self):
+        with mock.patch.object(acoustid, "APP_KEY", "PresslingsOwn"):
+            self.assertEqual((acoustid.key(), acoustid.on()), ("", False), "not with Pressling's own key either")
+
     @unittest.skipUnless(sys.platform == "win32", "only Windows has a registry")
     def test_the_registry_has_no_token_for_a_test(self):
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
-            for name in ("DISCOGS_TOKEN", "Discogs_Token"):
+            for name in ("DISCOGS_TOKEN", "Discogs_Token", "ACOUSTID_KEY"):
                 with self.assertRaises(FileNotFoundError):
                     winreg.QueryValueEx(key, name)
 
     def test_a_program_the_tests_start_gets_the_same(self):
-        code = "import os; print(ascii([os.environ.get(k) for k in ('APPDATA', 'XDG_CONFIG_HOME', 'PRESSLING_CONFIG', 'CURATOR_CONFIG', 'DISCOGS_TOKEN')]))"
+        code = "import os; print(ascii([os.environ.get(k) for k in ('APPDATA', 'XDG_CONFIG_HOME', 'PRESSLING_CONFIG', 'CURATOR_CONFIG', 'DISCOGS_TOKEN', 'ACOUSTID_KEY')]))"
         done = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=120)
-        self.assertEqual(ast.literal_eval(done.stdout.strip()), [STAND_IN, STAND_IN, None, None, None], done.stderr[-400:])
+        self.assertEqual(ast.literal_eval(done.stdout.strip()), [STAND_IN, STAND_IN, None, None, None, "off"], done.stderr[-400:])
 
     def test_a_run_of_its_own_gets_its_own_folder_and_takes_it_away_again(self):
         code = "import sys; sys.path.insert(0, sys.argv[1]); import _no_real_settings as mine; import os; print(ascii([mine.FOLDER, os.listdir(mine.FOLDER)]))"

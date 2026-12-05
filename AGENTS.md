@@ -131,8 +131,10 @@ it found in `curated.json` next to the log. That's a first pass. These steps are
    - `pressling same COPY REF` / `pressling drift COPY REF` — same recording? handles speed changes (resamples) and
      cuts (chunk alignment). `REF` is a file or a YouTube link (`videos` lists the `url` of each one it checked). Read `how`:
      "fingerprints match", "chunks align (copy cut or faded)", "same recording; your copy plays 3.4% fast", or "no match".
-5. **Not found** — retry `resolve` with the file's existing tags as search terms; then `pressling other items.json out.json`
-   (MusicBrainz, then official "Provided to YouTube by …" uploads from auto-generated "- Topic" channels —
+5. **Not found** — retry `resolve` with the file's existing tags as search terms, and under the name its sound has:
+   `pressling acoustid FILE` lists the MusicBrainz recordings AcoustID links the file to, surest first (`score`), with how many
+   people linked each (`sources`). That's a name to search under, not proof: people link sounds by hand, and `pressling doctor`
+   says whether there's a key. Then `pressling other items.json out.json` (MusicBrainz, then official "Provided to YouTube by …" uploads from auto-generated "- Topic" channels —
    their ℗ year is usually the original year). Game and film music: see **Game and film songs** below (`pressling game FILE`
    shows the card Curate would make; `pressling ost` looks up a list of soundtrack files on Discogs).
 6. **Covers** — the primary image of the regular release. Skip promo / test pressing / white label / mispress
@@ -158,7 +160,8 @@ Curate decides on names and lengths, and only checks that a file plays all the w
 
 1. **Tags and metadata.** Compare artist, title and mix, album, year and genre with the Discogs record, as in step 3 above.
 2. **Cover.** Check it's the right image, as in step 6 above.
-3. **The audio.** Confirm it's that version with `pressling videos` or `pressling same`.
+3. **The audio.** Confirm it's that version with `pressling videos` or `pressling same`. The log's notes may say what AcoustID heard:
+   "its sound agrees" is one more piece of evidence for it; "by its sound, AcoustID says …" names something else, so look closer.
 4. **A better copy.** Look for one: see **Better copies**.
 5. **On Spotify?** If they use it, Check Spotify keeps its likely matches in `spotify_search.json` next to the log. Those are by name and length only, because Spotify gives apps no audio.
    Before saying a song is the same recording, compare it with the official upload ("Provided to YouTube by …"): `pressling same YOUR_FILE "<its link>"`.
@@ -168,6 +171,7 @@ The person can also check these themselves on the page's Double-check. **Looks r
 
 **Every song Curate left** (in `curated.json`, still in the downloads folder): take it through **The workflow**, starting from the reason Curate gave. That includes other sources when Discogs doesn't have the song (step 5). Whatever you can verify gets the same checks before you call it done.
 If the person turned on comparing audio (`[curate] compare_audio`), an entry may hold `audio`: how many videos on the record were compared and, under `match`, one that's the same recording from start to finish. Curate never adds a song because of it, and neither should you on that alone: a video can be mislabelled or be another mix from the same record. Use it as one piece of evidence.
+With AcoustID on (`pressling doctor` says), an entry may also hold `sound`: the recordings AcoustID links the file to (`heard`, surest first, each with its MusicBrainz `link`) and, under `option`, the version on the record they name. A song whose name found nothing and that was found by its sound says so in its reason. That's evidence too, for the same reason: people link sounds to recordings by hand.
 
 ## Game and film songs
 

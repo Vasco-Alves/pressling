@@ -150,6 +150,20 @@ def env_file():
     return os.path.join(os.path.dirname(os.path.abspath(target_path())), ".env")
 
 
+def env_value(name):
+    """What a line NAME=value says in the .env file beside your settings ("" when it's set to nothing), or None if it has no such line or there's no file.
+    Nothing else in the file is read."""
+    try:
+        with open(env_file(), encoding="utf-8-sig") as f:  # Notepad can add a byte-order mark
+            for line in f:
+                m = re.match(rf"\s*(?:export\s+)?{re.escape(name)}\s*=\s*(.*?)\s*$", line)
+                if m:
+                    return m[1].strip("\"'“”‘’ ")
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def cfg():
     return _cfg if _cfg is not None else load()
 
@@ -326,6 +340,7 @@ python = ""                          # Python with yt-dlp installed (only to com
 
 [curate]
 compare_audio = false                # when Curate can't tell which version a song is, compare it with the videos on the record (needs yt-dlp). It only tells you how sure it is
+acoustid = true                      # ask AcoustID what songs are by their sound (sends a fingerprint of the first two minutes; see pressling doctor)
 
 [spotify]
 client_id = ""                       # optional: your Spotify app's Client ID, for the Check Spotify button (see README)

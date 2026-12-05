@@ -82,6 +82,8 @@ def cmd_doctor(args):
     except OSError:
         found = ""
     print("yt-dlp:", found or f"not available in {py} (optional: to compare your files with videos online and find official YouTube uploads)")
+    from . import acoustid
+    print("AcoustID (what songs are by their sound):", acoustid.state())
     print("OK" if ok else "Some required pieces are missing.")
     return 0 if ok else 1
 
@@ -120,6 +122,8 @@ def main(argv=None, prog="pressling"):
     add("same", "is COPY the same recording as REFERENCE? (handles speed changes and cuts)",
         (["copy"], {}), reference, (["--tmp"], {"help": "scratch folder (default: [paths] work)"}))
     add("compare", "quick whole-file fingerprint comparison", (["a"], {}), (["b"], {}))
+    add("acoustid", "what files are by their sound: the recordings AcoustID's fingerprint database links them to on MusicBrainz (sends only a fingerprint and the length)",
+        (["files"], {"nargs": "+"}))
     add("drift", "chunk-by-chunk alignment, to tell 'sped up' from 'edited'", (["copy"], {}), reference)
     add("curate", "curate with no AI: look up what's waiting, add the songs the evidence settles, leave the rest on To check",
         (["--dry-run"], {"action": "store_true", "help": "show what would happen and change nothing"}),
@@ -215,6 +219,9 @@ def main(argv=None, prog="pressling"):
     if args.cmd == "compare":
         from . import fpcompare
         return fpcompare.main([args.a, args.b])
+    if args.cmd == "acoustid":
+        from . import acoustid
+        return acoustid.main(args.files, os.path.join(cache, "acoustid"))
     if args.cmd == "drift":
         from . import fpdrift, samerec
         with samerec.local(args.reference, os.path.join(work, "drift")) as reference:
