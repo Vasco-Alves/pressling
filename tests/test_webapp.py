@@ -105,6 +105,18 @@ class Helpers(unittest.TestCase):
         self.assertEqual(webapp.genre_options("the album lists Trance / Hip Hop / Progressive Trance, Hip Hop belongs to other tracks"), ["Trance", "Hip Hop", "Progressive Trance"])
         self.assertEqual(webapp.genre_options("just one"), [])
 
+    def test_discogs_lists_only_what_discogs_lists(self):
+        def asked(link, toss, styles=None):
+            song = dict(area="library", genre="Trance", link=link, kbps=320, cover=True)
+            return webapp.checks_for(song, dict(notes=f"genre toss-up: {toss}", status="ok", discogs=link), "", "", styles)[0]["why"]
+        on_discogs = "https://www.discogs.com/release/1"
+        self.assertEqual(asked(on_discogs, "Trance / Acid"), "Discogs lists Trance, Acid. Which one fits?", "its styles not fetched yet")
+        self.assertEqual(asked(on_discogs, "Trance / Acid", ["Acid", "Hard Trance", "trance"]), "Discogs lists Trance, Acid. Which one fits?")
+        self.assertEqual(asked(on_discogs, "Trance / Acid", ["Techno", "Acid"]), "It could be Trance or Acid. Which one fits?", "from your library or the playlist it came from")
+        self.assertEqual(asked("https://soundcloud.com/someone/dreamland", "Trance / Acid"), "It could be Trance or Acid. Which one fits?",
+                         "CrØssf@d3d's Dreamland, from the artist's own SoundCloud upload, isn't on Discogs")
+        self.assertEqual(asked("", "Acid / Hard Trance"), "It could be Trance, Acid or Hard Trance. Which one fits?", "the genre on the file comes first")
+
     def test_trust(self):
         self.assertEqual(webapp.trust_of(None), "unknown")
         self.assertEqual(webapp.trust_of(dict(notes="", discogs="https://www.discogs.com/release/1")), "verified")

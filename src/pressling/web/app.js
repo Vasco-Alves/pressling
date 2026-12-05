@@ -100,7 +100,7 @@ const TRUST = {
   unknown: { label: "No record", long: "Not in the log, so there's no note on how it was checked.", icon: "dash", cls: "muted" },
 };
 const KINDS = {
-  genre: { label: "Genre by ear", hint: "Discogs lists more than one style." },
+  genre: { label: "Genre by ear", hint: "More than one genre could fit." },
   waiting: { label: "Not in the library yet", hint: "Couldn't be verified." },
   auto: { label: "Double-check", one: "Added by Curate", hint: "Curate added these with nobody checking. Listen, look, and say if it's right." },
   flag: { label: "Flagged by you", hint: "You marked this one." },

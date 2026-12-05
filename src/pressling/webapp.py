@@ -116,8 +116,18 @@ def trust_of(row):
     return "source" if link else "unknown"
 
 
-def checks_for(song, row, reason, flagged):
-    """Why a person should look at this song (empty: nothing to decide)."""
+def toss_said(options, link, styles=None):
+    """Where a genre toss-up's choices come from, in words. "Discogs lists" only when the song's record there lists them all (`styles`, from styles.json;
+    None when they haven't been fetched): a toss-up can also come from your library and the playlist a song was brought from, or from whoever added
+    it, and CrØssf@d3d's Dreamland, from the artist's own SoundCloud upload, isn't on Discogs at all."""
+    listed = {text_key(s) for s in styles or [] if isinstance(s, str)}
+    if record_of(link) and (styles is None or all(text_key(o) in listed for o in options)):
+        return "Discogs lists " + ", ".join(options)
+    return "It could be " + ", ".join(options[:-1]) + " or " + options[-1]
+
+
+def checks_for(song, row, reason, flagged, styles=None):
+    """Why a person should look at this song (empty: nothing to decide). `styles`: every style Discogs lists for its record, if they've been fetched."""
     checks = []
     if song["area"] != "library":
         if song["area"] == "review" or reason:
@@ -128,7 +138,7 @@ def checks_for(song, row, reason, flagged):
     m = re.search(r"genre toss-up:\s*([^;]+)", notes, re.I)
     if m:
         options = genre_options(m.group(1), song["genre"])
-        why = "Discogs lists " + ", ".join(options) + ". Which one fits?" if options else m.group(1).strip()
+        why = toss_said(options, song.get("link") or "", styles) + ". Which one fits?" if options else m.group(1).strip()
         checks.append(dict(kind="genre", why=why, options=options))
     elif re.search(r"genre (is )?a guess", low):
         checks.append(dict(kind="genre", why="The genre is a guess. Does it sound right?", options=[]))
@@ -744,7 +754,7 @@ class Collection:
         if back is not None and not reason:  # taken out of the library and not looked up again yet
             reason = f"You said Curate's match wasn't right{f': {back}' if back else ''}. Press Curate to look it up again."
         flag = self.decisions.get(f"flag:{key}")
-        song["checks"] = checks_for(song, row, reason, (flag or {}).get("note") or ("Flagged by you" if flag else ""))
+        song["checks"] = checks_for(song, row, reason, (flag or {}).get("note") or ("Flagged by you" if flag else ""), (styles or {}).get("styles"))
         song["looked"] = bool(held) and not held.get("retry")  # one held back by a network blip is worth another go
         if held:
             waiting = next(c for c in song["checks"] if c["kind"] == "waiting")
