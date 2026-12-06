@@ -888,6 +888,17 @@ def known_tracks(collection):
     return out
 
 
+def other_cuts(songs, known):
+    """{song id: the length of its Spotify track} for the known tracks (known_tracks) that are another cut than your file: a song brought from Spotify's
+    3:29 edit whose file became the full 7:43 mix, say. Still that song's track (its playlists count your file), so the page links it, saying so."""
+    out = {}
+    for sid, e in known.items():
+        mine, theirs = (songs.get(sid) or {}).get("secs") or 0, e.get("secs") or 0
+        if mine and theirs and abs(mine - theirs) > MAY_BE_GAP_S:
+            out[sid] = round(theirs)
+    return out
+
+
 def add_known(client, collection, song_id, names):
     """Add Spotify's own copy of a song to these playlists of yours, when Pressling knows its very track (known_tracks). Spotify doesn't let apps add your
     file, but it takes its own copy. Your file stays where it is. The saved playlists get the song at once, so the page counts it there; the next Check

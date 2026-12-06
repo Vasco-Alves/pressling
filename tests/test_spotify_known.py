@@ -66,6 +66,14 @@ class KnowingTheTrack(Base):
         self.run_check(FakeSpotify({RAVE: [dict(name="One", artists=["A"], secs=60, local=False, uri=f"spotify:track:{ID}")], OTHER: []}))
         self.assertEqual(spotify.known_tracks(self.collection()), {})
 
+    def test_the_page_hears_when_a_brought_songs_track_is_another_cut(self):
+        track = "t" * 22
+        bring._write_record(self.paths, {track: dict(state="brought", name="B - Two", file="C:/old/B - Two.mp3", secs=60, artists=["B"], title="Two")})  # Spotify's edit; the file became the full mix
+        c = self.collection()
+        meta = c.snapshot()["meta"]
+        self.assertEqual(meta["spotify_tracks"][self.sid(c, "Two")], track, "still that song's track: its playlists count the file")
+        self.assertEqual(meta["spotify_cuts"], {self.sid(c, "Two"): 60}, "One's track is as long as its file, so it isn't listed")
+
     def test_a_song_brought_from_spotify_is_that_track(self):
         track = "t" * 22
         bring._write_record(self.paths, {track: dict(state="brought", name="B - Two", file="C:/old/B - Two.mp3", secs=5, artists=["B"], title="Two")})  # (the log has it written from there)
@@ -106,14 +114,19 @@ def block(app, head, end="\n}\n"):
 
 HARNESS = r"""
 const fold = (t) => (t || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-const S = { meta: { spotify_tracks: { known: "%(id)s" } } };
+const S = { meta: { spotify_tracks: { known: "%(id)s", cut: "%(id)s", longer: "%(id)s" }, spotify_cuts: { cut: 209, longer: 463 } } };
 %(code)s
 const show = (s) => findItOn(s).map((l) => [l.label, l.href, l.icon]);
 console.log(JSON.stringify({
   record: show({ id: "known", artist: "Nostrum", title: "Polaris", link: "https://www.discogs.com/master/24464", notes: "matched by hand; downloaded from https://www.youtube.com/watch?v=ZFM1HLLhkzo; verified: x" }),
   upload: show({ id: "x", artist: "Kiraforte", title: "Acid House (Hardcore Mix)", link: "https://www.youtube.com/watch?v=2LUosE4AAQE", notes: "" }),
   bandcamp: show({ id: "x", artist: "xntxnxv", title: "My flesh decays", link: "https://xntxnxv.bandcamp.com/track/x", notes: "" }),
+  byhand: show({ id: "x", artist: "Rank 1", title: "Airwave (Original Vocal Edit)", link: "https://www.discogs.com/master/7380", notes: "matched by hand" }),
   nothing: show({ id: "x", artist: "", title: "", link: "", notes: "" }),
+  cut: findItOn({ id: "cut", artist: "Voodoo & Serano", title: "Blood Is Pumpin' (Original Club Mix)", secs: 463, link: "https://www.discogs.com/master/108907", notes: "" }).map((l) => [l.label, l.why]),
+  longer: findItOn({ id: "longer", artist: "A", title: "B (Edit)", secs: 209, link: "", notes: "" }).map((l) => [l.label, l.why]),
+  same: findItOn({ id: "known", artist: "Nostrum", title: "Polaris", secs: 300, link: "", notes: "" }).map((l) => [l.label, l.why]),
+  swapped: show({ id: "x", artist: "Frost", title: "Acid Phase (Club Version)", link: "https://www.discogs.com/master/86008", notes: "better copy from https://www.youtube.com/watch?v=cgEPZPuf7mE, on your yes: the full Club Version; verified: by its sound; downloaded from https://www.youtube.com/watch?v=0W2LFZmOftI" }),
 }));
 """
 
@@ -123,7 +136,7 @@ class FindItOn(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         app = read("app.js")
-        code = "\n".join((block(app, "const siteOf = ", "\n};\n"), block(app, "\nfunction shopLink("), block(app, "\nfunction findItOn(")))
+        code = "\n".join((block(app, "\nfunction clock("), block(app, "const siteOf = ", "\n};\n"), block(app, "\nfunction shopLink("), block(app, "\nfunction findItOn(")))
         run = subprocess.run(["node", "-e", HARNESS % dict(id=ID, code=code)], capture_output=True, text=True, encoding="utf-8", timeout=60)
         if run.returncode:
             raise AssertionError(run.stderr)
@@ -139,9 +152,31 @@ class FindItOn(unittest.TestCase):
         self.assertTrue(self.out["upload"][0][1].startswith("https://www.discogs.com/search/?q=Kiraforte%20Acid%20House"))
 
     def test_another_site_is_named_by_its_address(self):
-        self.assertEqual([link[0] for link in self.out["bandcamp"]], ["Search Discogs", "xntxnxv.bandcamp.com"])
+        self.assertEqual([link[0] for link in self.out["bandcamp"]], ["Search Discogs", "Search YouTube", "xntxnxv.bandcamp.com"])
 
-    def test_spotify_and_youtube_only_when_known(self):
+    def test_youtube_is_searched_with_the_mix_when_no_upload_is_known(self):
+        self.assertEqual([link[0] for link in self.out["byhand"]], ["Discogs", "Buy", "Search YouTube"])
+        self.assertEqual(self.out["byhand"][2][1:], ["https://www.youtube.com/results?search_query=Rank%201%20Airwave%20(Original%20Vocal%20Edit)", "search"])
+
+    def test_a_known_upload_is_not_searched_for_too(self):
+        self.assertNotIn("Search YouTube", [link[0] for link in self.out["record"] + self.out["upload"]])
+
+    def test_a_swapped_song_links_the_copy_it_is_now(self):
+        self.assertEqual([link[1] for link in self.out["swapped"] if link[0] == "YouTube"], ["https://www.youtube.com/watch?v=cgEPZPuf7mE"],
+                         "not the short cut it was first downloaded as")
+
+    def test_spotify_says_when_its_track_is_a_shorter_cut(self):
+        label, why = self.out["cut"][-1]
+        self.assertEqual(label, "Spotify (3:29 cut)")
+        self.assertEqual(why, "Spotify's track is a 3:29 cut of this song, and yours is 7:43")
+
+    def test_spotify_says_when_its_track_is_a_longer_version(self):
+        self.assertEqual(self.out["longer"][-1][0], "Spotify (7:43 version)")
+
+    def test_the_same_cut_is_plain_spotify(self):
+        self.assertEqual(self.out["same"][-1], ["Spotify", None])
+
+    def test_spotify_only_when_known_and_nothing_to_search_for_without_a_name(self):
         self.assertEqual(self.out["nothing"], [])
 
 

@@ -941,9 +941,10 @@ class Collection:
             self.refresh()
             songs = [{k: v for k, v in s.items() if not k.startswith("_")} for s in self.songs.values()]
             from . import own_playlists, spotify, swap  # here because they need this module loaded first
+            known = spotify.known_tracks(self)
             return dict(songs=songs, decisions=self.decisions, progress=self.progress(),
                         meta=dict(library=os.path.basename(os.path.normpath(self.paths["library"])), spotify=spotify.status(self.paths),
-                                  has_log=bool(self.log_rows), has_review=bool(self.paths["review"]), playlists=self.ideas_names, my_playlists=spotify.playable(self.songs.values(), self.saved_lists, self.brought_links()), spotify_tracks={sid: e["uri"].rsplit(":", 1)[-1] for sid, e in spotify.known_tracks(self).items()}, own_playlists=own_playlists.listed(self), extras=extras_state(self),
+                                  has_log=bool(self.log_rows), has_review=bool(self.paths["review"]), playlists=self.ideas_names, my_playlists=spotify.playable(self.songs.values(), self.saved_lists, self.brought_links()), spotify_tracks={sid: e["uri"].rsplit(":", 1)[-1] for sid, e in known.items()}, spotify_cuts=spotify.other_cuts(self.songs, known), own_playlists=own_playlists.listed(self), extras=extras_state(self),
                                   decisions_file=os.path.basename(self.paths["decisions"]), fetch=swap.setting()[0]))
 
     def decide(self, body):

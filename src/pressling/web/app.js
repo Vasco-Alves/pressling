@@ -2583,16 +2583,22 @@ const siteOf = (link) => { // which known site a link really goes to: read from 
   return /(^|\.)discogs\.com$/.test(host) ? "discogs" : /(^|\.)musicbrainz\.org$/.test(host) ? "musicbrainz" : /(^|\.)(youtube\.com|youtu\.be)$/.test(host) ? "youtube" : "";
 };
 const sourceName = (link) => ({ discogs: "Open on Discogs", musicbrainz: "Open on MusicBrainz", youtube: "Open the upload" })[siteOf(link)] || "Open the source";
-function findItOn(s) { // where else this very song is: a link only when Pressling knows that very page (Discogs is searched for when it doesn't)
+function findItOn(s) { // where else this very song is: a link only when Pressling knows that very page (Discogs and YouTube are searched for when it doesn't)
   const out = [], seen = new Set(), site = siteOf(s.link), shop = shopLink(s);
-  const put = (label, href, ic) => { if (href && !seen.has(href)) { seen.add(href); out.push({ label, href, icon: ic }); } };
+  const put = (label, href, ic, why = null) => { if (href && !seen.has(href)) { seen.add(href); out.push({ label, href, icon: ic, why }); } };
   if (site === "discogs") put("Discogs", s.link, "disc");
   if (shop) put(/\/sell\//.test(shop.href) ? "Buy" : "Search Discogs", shop.href, /\/sell\//.test(shop.href) ? "bag" : "search");
   if (site === "musicbrainz") put("MusicBrainz", s.link, "link");
-  put("YouTube", site === "youtube" ? s.link : (/downloaded from (https:\/\/(?:www\.)?youtube\.com\/watch\?v=[\w-]{11})/.exec(s.notes || "") || [])[1], "youtube"); // its upload, or the one it was downloaded from
+  const video = (said) => (new RegExp(`(?:^|;\\s*)${said} (https://(?:www\\.)?youtube\\.com/watch\\?v=[\\w-]{11})`).exec(s.notes || "") || [])[1];
+  const upload = site === "youtube" ? s.link : video("better copy from") || video("downloaded from"); // its upload, or the better copy swapped in (its first download is only where it came from), or the one it was downloaded from
+  const query = [s.artist, s.title].filter(Boolean).join(" "); // the mix stays in: on YouTube it's what tells one version from another
+  if (upload) put("YouTube", upload, "youtube");
+  else if (query) put("Search YouTube", `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`, "search");
   if (s.link && !site) { let host = ""; try { host = new URL(s.link).hostname.replace(/^www\./, ""); } catch { host = ""; } put(host, s.link, "link"); } // a Bandcamp page, say
-  const track = (S.meta.spotify_tracks || {})[s.id];
-  if (track) put("Spotify", `https://open.spotify.com/track/${track}`, "spotify");
+  const track = (S.meta.spotify_tracks || {})[s.id], cut = (S.meta.spotify_cuts || {})[s.id]; // cut: its length, when Spotify's track is another cut than your file
+  const kind = cut ? (cut < s.secs ? "cut" : "version") : "";
+  if (track) put(cut ? `Spotify (${clock(cut)} ${kind})` : "Spotify", `https://open.spotify.com/track/${track}`, "spotify",
+    cut ? `Spotify's track is a ${clock(cut)} ${kind} of this song, and yours is ${clock(s.secs)}` : null);
   return out;
 }
 const findLinks = (label, links, row = el("div")) => { // "Find it on" and its links, quiet ones, not buttons (row: a place on the page already, to fill)
