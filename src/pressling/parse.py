@@ -28,7 +28,7 @@ YEAR = r"(?:19|20)\d\d"
 NOTE_WORD = r"(?>" + YEAR + r"(?!\d)|'?\d\d(?!\d)|" + GENRE_WORDS + r")"  # each word is taken once and not gone back on, or a long bracket of them that never closes is tried every possible way
 NOTE = re.compile(r"[\(\[]\s*(" + NOTE_WORD + r"(?:[\s,/]*+" + NOTE_WORD + r")*+)\s*[\)\]]", re.I)  # a note of years and genres and nothing else: (Acid 1996) (CLASSIC 1994) ('94 CLASSIC) [1993] (95 Acid, Psy) (1995). Not (303) or (Acid Mix)
 SIDE = r"\((?:[A-D]\d?)\)"  # "(B1)": which side of the record
-JOINER = re.compile(r"&|feat\.?|ft\.?|featuring|vs\.?", re.I)  # a word that joins two names
+JOINER = re.compile(r"&|feat\.?|(?<!\d )ft\.?|featuring|vs\.?", re.I)  # a word that joins two names ("Ft." after a number is feet: 10 Ft. Ganja Plant)
 
 
 def probe(path):
@@ -62,7 +62,7 @@ def first_artist(artist):
         if words[i] in ("x", "X") and not (len(words[i - 1]) == 1 and len(words[i + 1]) == 1) and not JOINER.fullmatch(words[i + 1]):
             artist = " ".join(words[:i])
             break
-    return re.split(r"\s+(?:feat\.?|ft\.?|featuring|vs\.?)\s+|\s+&\s+", artist, flags=re.I)[0]
+    return re.split(r"\s+(?:feat\.?|(?<!\d )ft\.?|featuring|vs\.?)\s+|\s+&\s+", artist, flags=re.I)[0]
 
 
 def without_notes(title):

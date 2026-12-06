@@ -345,6 +345,27 @@ def as_title(name):
     return name[:m.start()].rstrip() + (f" ({version})" if version else "") + more
 
 
+def unmastered(title):
+    """A title without what only says the recording was remastered, wherever it says it: "Big Poppa (2005 Remaster)" is Big Poppa, "Pachinco Man (Remaster 2023)"
+    Pachinco Man, and "Song (Club Mix - Remastered 2009)" Song (Club Mix). That's the same recording, and no record lists it as another version."""
+    def note(m):
+        left = keys.unmastered(m[2])
+        return "" if not left else f" {m[1]}{left}{m[3]}"
+    return re.sub(r"\s*([(\[])([^()\[\]]*)([)\]])", note, title or "").strip()
+
+
+def as_the_record_writes(title, found):
+    """A brought song's title as the record Discogs found for it writes it, when they differ only in their brackets: Spotify's "[It Goes Like] Nanana" is
+    Peggy Gou's "(It Goes Like) Nanana"."""
+    round_ = (title or "").replace("[", "(").replace("]", ")")
+    if round_ == title:
+        return title
+    for o in [o for o in (found or {}).get("options") or [] if isinstance(o, dict)] + [dict(title=(found or {}).get("title") or "")]:
+        if (o.get("title") or "") == round_:
+            return round_
+    return title
+
+
 def file_name(song):
     """What it's called in your downloads, the way Curate reads names best: "Artist & Other - Title (Version)"."""
     return tagwriter.safe_filename(song_name(dict(song, name=as_title(song["name"]))))[:LONGEST_NAME].rstrip(". ")
@@ -538,10 +559,11 @@ def official_tags(entry, details, found=None, kind="", spellings=None, its_relea
     named after the first). A compilation isn't the song's album either when Discogs has the song's own record with this very version on it
     (`found`): that record's album and cover are the song's. A mix no record of the song's own has may well be from the compilation. With the song's own record,
     the link and the cover are the record's (the upload stays as where it came from).
+    The title says nothing of a remaster ("Big Poppa (2005 Remaster)" is Big Poppa), and has the record's round brackets where Spotify has square ones.
     The credit leaves out the label Spotify adds to tell two artists of one name apart, and the remixers the title names. A name in a store's capitals is
     written as your library writes it (`spellings`: resolve.artist_spellings): "NOSTRUM" is Nostrum when your library says so. A way your library already
     writes it stays ("REXANTHONY", "DJ ARNE L II"), and so does any other difference: each record prints a name its own way ("Gary D." and "Gary D")."""
-    title = as_title(details.get("title") or entry.get("title") or "")
+    title = as_the_record_writes(unmastered(as_title(details.get("title") or entry.get("title") or "")), found)  # (a remaster is the same recording)
     album = store_album(details.get("album"))
     link, cover = entry["url"], f"https://i.ytimg.com/vi/{entry['url'][-11:]}/maxresdefault.jpg"
     if own_record(found, title):

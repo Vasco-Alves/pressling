@@ -594,6 +594,12 @@ class CuratingWhatWasBrought(WithDiscogs):
         with open(spotify.cache_path(self.paths), "w", encoding="utf-8") as f:
             json.dump({"id0": dict(snapshot="v1", name="Euphoric Rave", entries=list(entries))}, f)
 
+    def jumpstyle_playlist(self):
+        """Euphoric Rave on Spotify, with three Jumpstyle songs of yours: enough for a guess at the genre of the others brought from it (curate.GUESS_FROM)."""
+        others = [self.song("Jumpstyle", name=f"RomancePlanet - {title}", notes="") for title in ("BLEED", "DANCE")]
+        self.playlist(*[entry(library.read_song(path)["title"], ["RomancePlanet"], round(library.read_song(path)["secs"]), uri=f"spotify:track:abcdefghij{n}")
+                        for n, path in enumerate([self.dream, *others])])
+
     def brought(self, name, artists, upload, playlists=("Euphoric Rave",)):
         path = self.file(name)
         secs = round(library.read_song(path)["secs"])
@@ -607,8 +613,7 @@ class CuratingWhatWasBrought(WithDiscogs):
         return library.read_song(os.path.join(self.lib, *rel.split("/")))
 
     def test_a_song_discogs_doesnt_have_goes_in_as_its_official_upload(self):
-        dream = library.read_song(self.dream)
-        self.playlist(entry("DREAM", ["RomancePlanet"], round(dream["secs"])))
+        self.jumpstyle_playlist()
         self.brought("enable secret - make u stay", ["enable secret"], dict(title="make u stay", artists=["enable secret"], album="under.net compilation vol. 3", released="2025-02-22", label="Stem"))
         _, done = self.run_it()
         self.assertEqual(done["added"], 1)
@@ -651,7 +656,7 @@ class CuratingWhatWasBrought(WithDiscogs):
         self.assertIn("genre toss-up: Jumpstyle / Hyperpop", row["notes"])
 
     def test_a_compilations_styles_come_after_the_playlists_genres(self):
-        self.playlist(entry("DREAM", ["RomancePlanet"], round(library.read_song(self.dream)["secs"])))
+        self.jumpstyle_playlist()
         self.fake.add("Gusted", "Techno Rave 2023", [("1", "Jet Plane", LENGTH), ("2", "Other", "2:08")], styles=("Dance-pop",), year=2023, descriptions=("Compilation",))
         self.brought("Gusted - Jet Plane", ["Gusted"], dict(title="Jet Plane", artists=["Gusted"], album="Jet Plane", released="2022-12-08"))
         _, done = self.run_it()

@@ -41,6 +41,8 @@ MOST_DECODE_ERRORS = 10  # on those songs the most was 2 (old rips have the odd 
 AUTO_NOTE, PICK_NOTE = tagwriter.AUTO_NOTE, tagwriter.PICK_NOTE  # in the log's notes; the page shows these songs as Auto-matched
 CHECKED_ON_THE_PAGE = "you checked it on the page"  # how the page's Looks right is written in the log, after "verified: "
 SAVE_EVERY = 10  # songs between saves of what's waiting, so a run that's cut off loses little
+GUESS_FROM = 3  # songs of one genre in a playlist before it's a guess for the playlist's others (Smokin' had two of yours, both Trance, and 50 reggae songs had Trance offered)
+GUESS_SHARE = 0.1  # and the share of the playlist's songs of yours it has to be
 GIVE_UP_AFTER = 3  # lookups failing in a row before the network is assumed to be down
 STOP_FETCHING_AFTER = 5  # videos failing in a row before comparing is given up for the run
 STOP_HEARING_AFTER = 3  # AcoustID lookups failing in a row before it's given up for the run
@@ -137,6 +139,8 @@ def _span(seconds):
 def audio_trouble(path, secs, stopping=None):
     """What's wrong with a file's audio, in words for the person. "" if it plays properly, None if Stop was pressed before that could be told.
     A broken download still has its tags and states its length, so only playing it through can tell."""
+    if os.path.isfile(path) and os.path.getsize(path) == 0:
+        return "This file is empty: there's no sound in it at all. It needs a new copy, so it wasn't added."
     try:
         said = fpcompare.run_or_give_up(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-stats", "-i", path, "-map", "0:a:0", "-f", "null", "-"], DECODE_TIMEOUT_S, stopping, text=True, encoding="utf-8", errors="replace")[1]
     except (fpcompare.GaveUp, OSError):
@@ -153,7 +157,7 @@ def audio_trouble(path, secs, stopping=None):
 
 def _credited(artist):
     """The people credited, each as a set of name words."""
-    parts = re.split(r"\s*(?:&|,|/|\+|;|\band\b|\bx\b|\bvs\.?(?=\s)|\bversus\b|\bfeat\.?(?=\s)|\bft\.?(?=\s)|\bfeaturing\b)\s*", artist or "", flags=re.I)
+    parts = re.split(r"\s*(?:&|,|/|\+|;|\band\b|\bx\b|\bvs\.?(?=\s)|\bversus\b|\bfeat\.?(?=\s)|(?<!\d )\bft\.?(?=\s)|\bfeaturing\b)\s*", artist or "", flags=re.I)  # ("10 Ft. Ganja Plant" is one act)
     return [words for words in (resolve.tokens(p) for p in parts) if words]
 
 
@@ -414,6 +418,14 @@ def spotify_spelling(item, entry):
     return dict(item, search_artist=credit[0], alt_artist=named, artist=(item.get("artist") or named).replace(named, credit[0], 1))
 
 
+def with_album(item, entry):
+    """A song brought from Spotify, with the album its official upload is from (as Bring kept it) for the lookup to read too: a search for the track can miss it,
+    or bring back only later singles (Bob Marley's Natural Mystic and Three Little Birds are on Exodus, of 1977). resolve reads it as `album_hint`."""
+    from . import bring
+    album = bring.store_album(((entry or {}).get("upload") or {}).get("album"))
+    return dict(item, album_hint=album) if album else item
+
+
 def lookup(item, history, library_keys):
     """(the reading of the name that worked, what the lookup found). The history isn't changed: a song only counts once it's in."""
     found = resolve.resolve(item, dict(history), library_keys)
@@ -538,12 +550,13 @@ def whole_on_a_record(artist, title, secs):
     return False
 
 
-def dj_mix(title, year=None):
+def dj_mix(title, year=None, artist=""):
     """Is a release a DJ's mix, by its name ("Trance Generator (Continuous DJ Mix by Pleasurehead)", "Nocturbulous Behavior - The Mix") or by Discogs' word for
     a release of that title ("Mixed")? A song on one is cut where the mix moves on: Underground Resistance's The Seawolf is 2:14 on Nocturbulous Behavior, and
     5:50 on its record. Discogs may give the title a subtitle Spotify leaves out (A State Of Trance 550 is "A State Of Trance 550: Invasion"), when it's from
     the `year` the release came out, give or take one (RomancePlanet's EVOLUTION of 2025 isn't Michael Duretto's mix Evolution: One of 2000), and an artist's
-    own album with one mixed pressing among forty isn't a mix (ATB's Movin' Melodies): most of one artist's releases of that title have to say so."""
+    own album with one mixed pressing among forty isn't a mix (ATB's Movin' Melodies): most of one artist's releases of that title have to say so. When the
+    song's `artist` has releases of that title, only theirs count: rave tapes called Uprising, mixed by DJs, don't make Bob Marley's album a mix."""
     from . import bring
     if bring.DJ_MIX.search(title or ""):
         return True
@@ -559,6 +572,9 @@ def dj_mix(title, year=None):
         same = [r for r in discogs.search(release_title=title) if any(re.fullmatch(re.escape(want) + r"(?:vol(?:ume)?\d+)?", n) for n in named(r))]  # Spotify may leave out its "Volume 1"
     except Exception:  # noqa: BLE001  what Discogs can't say just now, it doesn't say
         return False
+    own = [("Mixed" in (r.get("format") or [])) for r in same if artist and resolve.artist_ok(artist, resolve.result_artist(r))]
+    if own:
+        return sum(own) * 2 > len(own)
     whose = {}
     for r in same:
         whose.setdefault(resolve.norm(resolve.result_artist(r)), []).append("Mixed" in (r.get("format") or []))
@@ -633,6 +649,7 @@ class Run:
         self.comparing, self.fetch_fails, self.said = False, 0, ""
         self.hearing, self.hear_fails, self.heard_now, self.asked_now, self.sound_cache = False, 0, {}, {}, None  # AcoustID: asked or not this run, failures in a row, what it said of each song and when
         self.brought, self.list_genres, self.spellings = None, None, None  # songs Bring to local fetched, the genres in your Spotify playlists, how your library spells its artists: read when first needed
+        self.list_added, self.list_read_at = [], 0  # (playlists, genre) of each brought song added this run, and how many of those the playlists' genres were read with
         self.last_dup = None  # the song of yours the last write found already there
 
     # ---------------- files ----------------
@@ -758,6 +775,9 @@ class Run:
             resolve.remember_in_library(self.library_keys, os.path.splitext(os.path.basename(row["dest"]))[0], row["dest"])
             if self.spellings is not None and status == "ok":
                 resolve.remember_spelling(self.spellings, tags["artist"])
+            brought = self._brought(item) if self.brought is not None else None
+            if brought and status == "ok":  # its playlists' genres count it from now on, the run's own songs too
+                self.list_added.append(([n for n in brought.get("playlists") or [] if isinstance(n, str)], tags["genre"]))
             self.say(f"  added    {name}  ({tags['genre']})")
             return True
         m = re.match(r"skipped: already in library \((.+)\)$", status)
@@ -873,9 +893,16 @@ class Run:
 
     def _judged(self, key, item, said=""):
         """Look the song up, then add it or leave it waiting. True once what you said has been dealt with: the song went in, or it waits with your words kept for the next run."""
+        if not item.get("secs"):  # no length to be read: maybe an empty or broken file, and a lookup would only call it shorter than the record (Get Up, Stand Up, 0 bytes)
+            trouble = audio_trouble(item["src"], 0, self.stopping)
+            if trouble is None:
+                return not said
+            if trouble:
+                self.hold(key, trouble, said=said)
+                return True
         entry = None if said else self._brought(item)
         if entry:
-            item = spotify_spelling(item, entry)
+            item = with_album(spotify_spelling(item, entry), entry)
         used, found = lookup(item, self.history, self.library_keys)
         self.looked += 1
         if found["status"] == "notfound" and not said and not entry:  # what you said it is, and Spotify's name for a song brought from there, come before the sound's
@@ -939,7 +966,7 @@ class Run:
             return None
         album, title = bring.store_album(details.get("album")), bring.as_title(details.get("title") or entry.get("title") or "")
         credit = bring.LABEL_NOTE.sub("", (bring.credit_of(entry) or details.get("artists") or [""])[0])
-        if (album and not bring.named_after(album, title) and not bring.own_record(found, title) and dj_mix(album, _year_in(details.get("released")))
+        if (album and not bring.named_after(album, title) and not bring.own_record(found, title) and dj_mix(album, _year_in(details.get("released")), credit)
                 and not whole_on_a_record(credit, title, heard)):  # its record doesn't have it at this length, nor does any but a DJ's mix
             self.hold(key, mix_cut(album, heard, found), found)
             return True
@@ -1036,19 +1063,25 @@ class Run:
         return options, whence
 
     def _list_genres(self):
-        """The genres of your songs in each of your Spotify playlists, commonest first: {playlist: [genre, ...]}. Read once a run, and only when needed."""
+        """The genres of your songs in each of your Spotify playlists, commonest first: {playlist: [genre, ...]}, with the songs this run added from it. Your
+        library is read once a run, and only when needed. A genre counts only with GUESS_FROM songs and GUESS_SHARE of the playlist's: Smokin' had two songs of
+        yours, U96's and Safri Duo's, both Trance, and that's no guess for the reggae brought from it."""
         if self.list_genres is None:
             from . import spotify
-            self.list_genres, cache = {}, spotify._read_cache(self.paths) or {}
+            self.list_genres, cache, self.list_read_at = {}, spotify._read_cache(self.paths) or {}, len(self.list_added)
             if cache:
                 collection = webapp.Collection(self.paths)
                 collection.refresh()
                 songs = list(collection.songs.values())
                 by_id = {s["id"]: s for s in songs}
                 for playlist in spotify.playable(songs, cache, collection.brought_links()):
-                    counts = collections.Counter(by_id[i]["genre"] for i in playlist["ids"] if by_id[i]["area"] == "library" and by_id[i]["genre"])
-                    self.list_genres[playlist["name"]] = [g for g, _ in counts.most_common(3)]
-        return self.list_genres
+                    self.list_genres[playlist["name"]] = collections.Counter(by_id[i]["genre"] for i in playlist["ids"] if by_id[i]["area"] == "library" and by_id[i]["genre"])
+        out = {}
+        for name, counts in self.list_genres.items():
+            counts = counts + collections.Counter(genre for lists, genre in self.list_added[self.list_read_at:] if name in lists and genre)
+            total = sum(counts.values())
+            out[name] = [g for g, n in counts.most_common(3) if n >= GUESS_FROM and n >= GUESS_SHARE * total]
+        return out
 
     def one(self, item):
         key = key_of(item)

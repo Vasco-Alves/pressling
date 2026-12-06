@@ -83,8 +83,11 @@ def fetch(url, folder, how, command, stopping=None, timeout=FETCH_TIMEOUT_S):
 
 
 def unusable(path):
-    """Why a fetched song can't be kept in your downloads for Curate, or "": Curate reads MP3, M4A and FLAC files, the kinds the library holds."""
+    """Why a fetched song can't be kept in your downloads for Curate, or "": Curate reads MP3, M4A and FLAC files, the kinds the library holds, and an empty
+    file is no song (Bob Marley's Get Up, Stand Up once came down as 0 bytes, and was taken for brought)."""
     kind = os.path.splitext(path)[1].lower()
+    if os.path.isfile(path) and os.path.getsize(path) == 0:
+        return "The downloader gave back an empty file, so it wasn't kept. It's fetched again next time."
     return "" if kind in tagwriter.KINDS else (f"The downloader gave back {f'a {kind[1:].upper()} file' if kind else 'a file of no known kind'}, and Curate reads only MP3, M4A and FLAC, "
                                                 "so it wasn't kept. Set your downloader to make MP3s (Settings, under Better copies).")
 

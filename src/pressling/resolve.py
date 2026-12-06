@@ -96,7 +96,7 @@ def artists_text(arts):
     return " ".join(f"{a.get('name', '')} {a.get('anv', '')}" for a in arts or [])
 
 
-NAMES = re.compile(r"\s*(?:&|,|(?<=\s)/(?=\s)|\+|;|\band\b|(?-i:\bx\b)|\bvs\.?(?=\s)|\bversus\b|\bfeat\.?(?=\s)|\bft\.?(?=\s)|\bfeaturing\b)\s*", re.I)  # (as unify_joiners: only a small x, "DJ X" is one name; and "AC/DC" is one)
+NAMES = re.compile(r"\s*(?:&|,|(?<=\s)/(?=\s)|\+|;|\band\b|(?-i:\bx\b)|\bvs\.?(?=\s)|\bversus\b|\bfeat\.?(?=\s)|(?<!\d )\bft\.?(?=\s)|\bfeaturing\b)\s*", re.I)  # (as unify_joiners: only a small x, "DJ X" is one name; "AC/DC" is one; and "10 Ft. Ganja Plant")
 
 
 LOOKALIKE = str.maketrans({"ᴉ": "i", "ı": "i", "ɐ": "a", "ǝ": "e", "ɹ": "r", "ʇ": "t", "ʎ": "y", "ɯ": "m", "ɔ": "c", "ɟ": "f", "ɥ": "h", "ʞ": "k", "ʍ": "w",
@@ -109,6 +109,9 @@ SPOKEN = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight"
 def _as_said(name):
     """A name as it's said, for telling whether a file names it: a number as its word ("3 Drives On A Vinyl" is Three Drives On A Vinyl), and no ™."""
     return plain(re.sub(r"(?<!\w)(\d{1,2})(?!\w)", lambda m: SPOKEN[int(m[1])] if int(m[1]) < len(SPOKEN) else m[1], MARKS.sub("", name or "")))
+
+
+NICKNAME = re.compile(r'\s+["“”„][^"“”„]+["“”]\s+')  # 'Damian "Jr. Gong" Marley': a nickname in quotes inside a name
 
 
 NUMBERED = re.compile(r"\s+(?:[IVX]{1,4}|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩⅪⅫ]|\d{1,2})$")  # "Acidphase III", "Brain 6": the record's number after the artist's name
@@ -127,11 +130,11 @@ def printed(a, named=""):
     Three Drives). The name itself when the print only writes it another way ("Cosmᴉc Gate", "Kamasutra™", "Spect-®", "A&E Dept"; a name in capitals stays as printed:
     "REXANTHONY"), and when it gives only the name's first word or adds the record's number to it, while `named`, the artists the file credits, gives the
     name: "Armin" is Armin van Buuren, as you chose for Communication, and "Acidphase III" is Acidphase. A file that names them as printed keeps the print
-    ("Nail", Nail Tolliday's; "Brain 6")."""
+    ("Nail", Nail Tolliday's; "Brain 6"). A nickname in quotes the print adds goes: Damian "Jr. Gong" Marley is Damian Marley, as you chose."""
     name, anv = d.clean_name(a.get("name")), d.clean_name(a.get("anv"))
     if not anv or not name or anv == name:
         return anv or name
-    if _typed_alike(anv, name) and not anv.isupper():
+    if (_typed_alike(anv, name) and not anv.isupper()) or NICKNAME.sub(" ", anv) == name:
         return name
     said = {_as_said(n) for n in NAMES.split(named or "") if n and n.strip()}
     shorter = len(name.split()) > 1 and anv == name.split()[0]
@@ -155,9 +158,10 @@ def credit(arts, way="printed", named=""):
 
 def unify_joiners(artist):
     """'A And B', 'A + B', 'A / B', 'A vs. B', 'A feat. B' and 'A x B' (one Discogs name for a duo) use the configured joiner too.
-    Only a small x joins two names: the big one in "Mr. X & Mr. Y" or "Planet X Crew" is part of a name. A slash joins names with spaces round it ("AC/DC" is one)."""
+    Only a small x joins two names: the big one in "Mr. X & Mr. Y" or "Planet X Crew" is part of a name. A slash joins names with spaces round it ("AC/DC" is one).
+    "Ft." after a number is feet, not featuring: 10 Ft. Ganja Plant is one act."""
     if config.rule("and_to_joiner"):
-        artist = re.sub(r"\s+(?:And|\+|x|/|(?i:vs\.?|versus|feat\.?|ft\.?|featuring))\s+", config.rule("artist_joiner"), artist or "")
+        artist = re.sub(r"\s+(?:And|\+|x|/|(?i:vs\.?|versus|feat\.?|(?<!\d )ft\.?|featuring))\s+", config.rule("artist_joiner"), artist or "")
     return artist
 
 
@@ -420,15 +424,31 @@ def regular(r):
     return not any(x in formats for x in VIDEO_OR_DATA) or (any(x in formats for x in SOUND) and any(x in formats for x in RECORD_KIND))
 
 
-def records_in_order(groups, title=""):
+REISSUED = ("Reissue", "Repress", "Remastered")
+
+
+def first_year(key, rs, ask=False):
+    """The year a record first came out, by the pressings the search found of it, and by its master's when those are only reissues or have no year (or when
+    `ask`): Steely Dan's Can't Buy A Thrill of 1972 came back from a search with no year, and Kanye West's The College Dropout of 2004 as a reissue of 2022.
+    A master's year can be later than its first pressing, so the earlier of the two."""
+    found = min(year_of(r) for r in rs)
+    if isinstance(key, int) and (ask or all(year_of(r) == 9999 or any(x in (r.get("format") or []) for x in REISSUED) for r in rs)):
+        return min(found, year_of(d.get(f"/masters/{key}") or {}))
+    return found
+
+
+def records_in_order(groups, title="", years=None):
     """The records the search found, the one most likely the song's own first: records with a regular pressing before those with none (Armin van Buuren's
     album Imagine before the promo sampler Imagine (Sampler 2), the album Club Bizarre of 1995 before U96's interactive CD-ROM of 1994; a record the search
     found only a promo of has one if its master lists one: Shaft Punk's Squatt Rock of 1998, found as its promo, before the remix single of 2002), the earliest
     first, and of one year, the one named after the song `title` (Phenomania's single Jayjo before their 12" He Chilled Out), then the one with the most regular
-    pressings (E-Rotic's album Missing You before the Japanese single Gimme Gimme Gimme, where In The Heat Of The Night is a bonus)."""
+    pressings (E-Rotic's album Missing You before the Japanese single Gimme Gimme Gimme, where In The Heat Of The Night is a bonus). `years`: each record's
+    first_year, where that's known."""
+    years = years or {}
+
     def has_regular(key, rs):
         return any(regular(r) for r in rs) or (isinstance(key, int) and any(regular(dict(format=_version_formats(v))) for v in _versions_of(key)))
-    return sorted(groups.items(), key=lambda kv: (not has_regular(*kv), min(year_of(r) for r in kv[1]), not named_after(kv[1], title), -sum(regular(r) for r in kv[1])))
+    return sorted(groups.items(), key=lambda kv: (not has_regular(*kv), years.get(kv[0]) or min(year_of(r) for r in kv[1]), not named_after(kv[1], title), -sum(regular(r) for r in kv[1])))
 
 
 def named_after(rs, title):
@@ -755,14 +775,17 @@ def _only_remixes(track, how, versions, mix):
     return bool(track) and not mix and (how or "").startswith(("length matches", "only version")) and all(remixed(t) for t in versions)
 
 
-def at_the_files_length(groups, it, since=9999, songs_only=False):
+def at_the_files_length(groups, it, since=9999, songs_only=False, years=None, look_up=False):
     """The first of these records (each as (key, search results, the pressing read, its versions)) with a version as long as the file, and that version: when
     the record found first has none, the song may be on another (Nostrum's Baby is 6:18 at most on the Baby remixes CD, and 8:14 on EP 4). Only a record from
-    within LATER_RECORD_YEARS of `since` (the year the song's first record came out), and no live one; with `songs_only`, no remix. None if none has one."""
+    within LATER_RECORD_YEARS of `since` (the year the song's first record came out), and no live one; with `songs_only`, no remix. None if none has one.
+    `years`: each record's first_year, where that's known. With `look_up`, a track the pressing read lists no length for has the one its master or another
+    pressing gives (listed_length): an LP often lists none."""
     for g in groups:
-        if min(year_of(r) for r in g[1]) > since + LATER_RECORD_YEARS or LIVE.search(g[2].get("title") or ""):
+        if ((years or {}).get(g[0]) or min(year_of(r) for r in g[1])) > since + LATER_RECORD_YEARS or LIVE.search(g[2].get("title") or ""):
             continue
-        timed = [t for t in g[3] if secs(t["dur"]) and abs(secs(t["dur"]) - it["secs"]) <= SAME_LENGTH_S and not (songs_only and remixed(t))]
+        tracks = [t if secs(t["dur"]) or not look_up else dict(t, dur=listed_length(g[2], g[1], t["title"])) for t in g[3]]
+        timed = [t for t in tracks if secs(t["dur"]) and abs(secs(t["dur"]) - it["secs"]) <= SAME_LENGTH_S and not (songs_only and remixed(t))]
         if len(timed) == 1 or one_version(timed):
             return g, timed[0]
     return None
@@ -811,6 +834,40 @@ def _same_track(tracks, track):
 def _credited(rel, track):
     """Who a pressing credits for a track, by Discogs' names for them, however the pressing prints them."""
     return {plain(d.clean_name(a.get("name"))) for a in track.get("artists") or rel.get("artists") or []} - {""}
+
+
+def crediting(groups, it, names, rs, **kw):
+    """at_the_files_length, but not a record whose track credits fewer of the song's artists (`names`, the file's) than the record found (its search results
+    `rs`) did: Shaggy & Rik Rok's It Wasn't Me is their single's, not Shaggy's album Hot Shot's, and Armin van Buuren & Jennifer Rene's Fine Without You not
+    only his album Imagine's. The track's own credit counts: A$AP Rocky & Skepta's Praise The Lord is on A$AP Rocky's album Testing, featuring Skepta."""
+    while groups:
+        found = at_the_files_length(groups, it, **kw)
+        if not found or not names or not any(credits_all(names, r) for r in rs):
+            return found
+        if all(artist_ok(n, artists_text(track_credit(found[1], found[0][2], it.get("artist")))) for n in names):
+            return found
+        groups = [g for g in groups if g is not found[0]]
+    return None
+
+
+def record_year(key, rs, known=9999):
+    """The year a record came out, from the pressings the search found of it (and `known`, its first_year): the earliest, except a promo or the like from
+    years before its first regular pressing, by those found and its master's list of them: Alborosie's Soul Pirate came out in 2008, and its promo pack in
+    2006. A promo from the year before still counts. 0 when none gives a year."""
+    dated = [r for r in rs if year_of(r) < 9999]
+    regulars = [year_of(r) for r in dated if regular(r)]
+    if isinstance(key, int) and any(not regular(r) for r in dated):
+        regulars += [year_of(dict(year=str(v.get("released") or "")[:4])) for v in _versions_of(key) if not special_version(v)]
+    first = min(regulars + [9999])
+    years = [year_of(r) for r in dated if regular(r) or first == 9999 or year_of(r) >= first - FIRST_YEARS]
+    years += [known] if rs and known < min(year_of(r) for r in rs) else []  # (its master's year, earlier than any pressing found)
+    return min(years) if years else (first if first < 9999 else 0)  # (the search found only the promo: the master's list is all there is. Only then, as it
+    # may hold pressings credited to another name: Trope's Amphetamine came out a year before as Drax's)
+
+
+def _special(rel):
+    """Is this pressing (discogs.cond_release) a promo, a test pressing or the like?"""
+    return any(x in " ".join(x for f in rel.get("formats") or [] for x in [f.get("name") or "", *(f.get("desc") or [])]) for x in SPECIAL)
 
 
 def first_pressing(rel, track):
@@ -892,6 +949,14 @@ def resolve(it, history, library_keys):
         out["reasons"].append("not found on Discogs")
         return out
     results = [r for r in results if "Unofficial Release" not in (r.get("format") or [])] or results  # a bootleg isn't the song's record when there's an official one: Reflekt's Need To Feel Loved remix is from 2009, not a pressing of 2025
+    named_mix = norm(unmastered(it.get("mix"))) not in ORIGINAL_WORDS | {""}  # a mix may be new on a reissue or on a later album: the album an upload is from, and a record's master's year, are the song's
+    hint, hinted = d.base_title(it.get("album_hint") or "") if not named_mix else "", set()  # (Joachim Witt's Goldener Raver (1995 Remix) is a bonus on a reissue of Silberblick of 1980)
+    called = lambda r: d.base_title((r.get("title") or "").split(" - ", 1)[-1])  # noqa: E731  ("Artist - Title")
+    if hint and sa and hint != d.base_title(st):  # the album a brought song's upload is from: a search for the track can miss it (Bob Marley's Natural Mystic came back on
+        have = {r["id"] for r in results}  # singles only, not on Exodus), and a record it found with no length isn't the song when that album lists it (Stir It Up of 1967)
+        results += [r for r in d.search(artist=sa, release_title=it["album_hint"]) if r["id"] not in have and called(r) == hint and artist_ok(sa, result_artist(r))
+                    and not d.is_comp(r.get("format")) and "Unofficial Release" not in (r.get("format") or [])]
+        hinted = {r.get("master_id") or f"r{r['id']}" for r in results if called(r) == hint and not d.is_comp(r.get("format"))}
 
     noncomp = [r for r in results if not d.is_comp(r.get("format")) and result_artist(r) != "Various"]
     comp = [r for r in results if r not in noncomp]
@@ -901,7 +966,8 @@ def resolve(it, history, library_keys):
     for r in comp:  # a pressing of one of those records that Discogs calls a compilation is that record all the same: Rob Acid's Acid Chronicles came out so as a download, before its vinyl
         if r.get("master_id") in groups and result_artist(r) != "Various":
             groups[r["master_id"]].append(r)
-    ordered = theirs_first(records_in_order(groups, st), it.get("artist"), st)
+    years = {} if named_mix else {k: first_year(k, rs, ask=k in hinted) for k, rs in groups.items()}  # (Energy 52's Café Del Mar is of 1993, Three 'N One's mix of 1997)
+    ordered = theirs_first(records_in_order(groups, st, years), it.get("artist"), st)
     most, labelled = 3, set()
     if not ordered and comp and sa:  # under that name only on compilations: it may be a label's, and the song's own record one of the label's (on_the_label)
         ordered = on_the_label(sa, st, comp)
@@ -915,7 +981,7 @@ def resolve(it, history, library_keys):
         most = len(ordered)
 
     fetched, names = [], several(it.get("artist"))
-    for mkey, rs in ordered[:most]:
+    for mkey, rs in ordered[:most] + [g for g in ordered[most:] if g[0] in hinted][:1]:  # (and the album its upload is from)
         # read data from a regular pressing when one exists (promos/test pressings can differ), one that credits all the file's artists if there's one (Chicane
         # Featuring Maire Brennan's Saltwater, not Chicane's); the year still comes from the earliest pressing of any kind. Of one year, the search's order
         # stands: it brings first the pressing that lists the song best (the record's main release first would miss Kai Tracid's Video Cut of Liquid Skies)
@@ -993,6 +1059,9 @@ def resolve(it, history, library_keys):
     if not track:
         timed = [(t, abs(secs(t["dur"]) - it["secs"])) for t in versions if secs(t["dur"])]
         close = [t for t, dd in timed if dd <= 6]
+        bare = [t for t, dd in timed if dd <= SAME_LENGTH_S and not paren(t["title"])]
+        if not mix and not mix_conflict and len(close) > 1 and len(bare) == 1 and not remixed(bare[0]):  # the file names no mix: the song itself, not its dub at about
+            close = bare  # its length (Peggy Gou's (It Goes Like) Nanana is 6:07, its Nanadub 6:06)
         if (len(close) == 1 or one_version(close)) and (not mix_conflict or len(timed) >= 2):
             track = close[0]
             how = "length matches" + (f" (file says '{mix}')" if mix_conflict else "")
@@ -1001,15 +1070,34 @@ def resolve(it, history, library_keys):
     remixes = _only_remixes(track, how, versions, mix)
     if it.get("secs") and not mix_conflict and len(close) < 2 and (not track or off or remixes):  # this pressing has no version at the file's length, or only remixes: another may
         other = on_another_pressing(rel, rs, it, sa, st, mix, songs_only=remixes)
-        if other:
+        if other and not mix and _special(other[0]) and norm(paren(other[1]["title"])) in ORIGINAL_WORDS:  # a promo's name for the song itself: Hear Me Now's "Original
+            bare = [t for t in versions if not paren(t["title"])]  # Version" is only on a promo of Universal's; its record and Spotify call it Hear Me Now
+            track = dict(bare[0] if len(bare) == 1 else other[1], title=re.sub(r"\s*\([^()]*\)\s*$", "", other[1]["title"]), dur=other[1]["dur"])
+            how = f"length matches {other[1]['title']} on a promo, the song itself"
+        elif other:
             rel, track = other
             versions = [t for t in rel["tracklist"] if t.get("type") in (None, "track") and same_title(t["title"], st)]
             label = " ".join(x for x in ((rel["labels"] or [{}])[0].get("name"), (rel["labels"] or [{}])[0].get("catno")) if x)
             how = f"length matches {track['title']} on another pressing" + (f" ({label})" if label else "")
     off = bool(track and secs(track["dur"]) and abs(it["secs"] - secs(track["dur"])) > OFF_BY_S)
     remixes = _only_remixes(track, how, versions, mix)
-    if it.get("secs") and not mix and not mix_conflict and len(close) < 2 and (not track or off or remixes) and (remixes or not near_on_the_record(rel, versions, rs, it, st)):  # nor has any pressing of it: another record of the song may
-        other = at_the_files_length([g for g in fetched if g is not chosen_group], it, since=min(year_of(r) for r in rs), songs_only=remixes)
+    listed = (secs(track["dur"]) or secs(listed_length(rel, rs, track["title"]))) if track and hinted else 0
+    other = None
+    if it.get("secs") and hinted and not mix_conflict and len(close) < 2 and (not track or (listed and abs(it["secs"] - listed) > OFF_BY_S)):  # no version of the song the
+        # record found can be told to be the file's, or it's another edit: the album its upload is from may list it at the file's length (Kanye West's Through The Wire
+        # single has three versions and no lengths, The College Dropout 3:41). Not when the record has cuts near the file's length (which one, not where), nor for one a
+        # few seconds off (Emmanuel Top's Turkish Bazar, 6:28 on the Mini LP of 1994 and 6:32 on the album Release of 1995), nor for the one version on a single named
+        # after the song that lists no length (Alborosie's Herbalist 7" of 2006, before Soul Pirate), nor from a remix edition of an album (Safri Duo's Episode II - The
+        # Remix Edition is of 2002, a year on)
+        pool = [g for g in fetched if g is not chosen_group and g[0] in hinted and not REMIXES.search(g[2].get("title") or "")]
+        other = crediting(pool, it, names, rs, since=years.get(mkey) or min(year_of(r) for r in rs),
+                          songs_only=not mix, years=years, look_up=True)  # (not an album years later: X-Cabs' Neuro is of 1995, the album Chemistry of 1998)
+        if other:
+            chosen_group, track = other
+            mkey, rs, rel, versions = chosen_group
+            how, mix_year = f"length matches {track['title']} on the album its upload is from ({rel['title']})", None
+    if not other and it.get("secs") and not mix and not mix_conflict and len(close) < 2 and (not track or off or remixes) and (remixes or not near_on_the_record(rel, versions, rs, it, st)):  # nor has any pressing of it: another record of the song may
+        other = crediting([g for g in fetched if g is not chosen_group], it, names, rs, since=years.get(mkey) or min(year_of(r) for r in rs), songs_only=remixes, years=years)
         if other:
             chosen_group, track = other
             mkey, rs, rel, versions = chosen_group
@@ -1040,8 +1128,7 @@ def resolve(it, history, library_keys):
                       else f"https://www.discogs.com/release/{rel['id']}")
     out["release_title"] = rel["title"]
     out["labels"] = "; ".join(f"{l['name']} {l['catno']}" for l in rel["labels"][:2])
-    years = [year_of(r) for r in rs if year_of(r) < 9999]
-    year = min(years) if years else (rel.get("year") or 0)  # (for a version found on another pressing too: only some pressings are read for it, and a reissue can list a length the first one doesn't)
+    year = record_year(mkey, rs, years.get(mkey, 9999)) or rel.get("year") or 0  # (for a version found on another pressing too: only some pressings are read for it, and a reissue can list a length the first one doesn't)
     if mix_year and mix_year < 9999 and not first:  # a mix with a release named after it came out with that: Thomas Schumacher's remix of The House Of House is from 2019, not 1994
         year = mix_year
     if first and year_of(rel) < 9999:  # (the search may only have found the reissue: it writes the title its own way)
@@ -1093,6 +1180,8 @@ def resolve(it, history, library_keys):
         out["better_copy"] = out.get("better_copy") or f"low quality ({it['kbps']} kbps)"
 
     voters = [r for r in rs if r["id"] == rel["id"] or names_the_mix(mix, r.get("title") or "")] if alone else rs  # a remix single's styles are its own, not the song's record's
+    if not alone and not (track and remixed(track)):  # nor are a record's remix releases': Gorillaz's New Gold is Indie Pop, Tech House only as Dom Dolla's remix
+        voters = [r for r in voters if not remix_release(r, rs)] or voters
     genre, options, toss, gwhy, tied = pick_genre(voters, rel, artist, history, preferred=[it.get("tag_genre"), it.get("folder_genre")])
     out["genre"], out["genre_options"], out["toss_up"], out["genre_why"], out["genre_tied"] = genre, options, toss, gwhy, tied
     if not genre:
