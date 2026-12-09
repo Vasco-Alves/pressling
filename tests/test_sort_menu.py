@@ -85,7 +85,7 @@ class TheMenu(unittest.TestCase):
         self.assertIn("paintSort();", body_of(self.songs, "\n  function update("), "a column heading's order shows in it too")
 
     def test_a_playlist_offers_its_own_order_and_how_sure_needs_the_curator(self):
-        self.assertIn('f.playlist ? [["playlist", 1]] : []', self.songs)
+        self.assertIn('f.playlist && !smart ? [["playlist", 1]] : []', self.songs, "a smart playlist has an order of its own, not one you put its songs in")
         self.assertIn('k !== "trust" || extra("curator")', self.songs)
 
     def test_the_menu_says_the_order_so_the_old_chip_is_gone(self):

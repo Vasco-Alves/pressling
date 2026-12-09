@@ -242,7 +242,8 @@ time. Then run `pressling curate` and do everything under **After Curate**, as f
 - A song is saved under its video's title, and an official upload's "- Topic" channel adds the artist ("Rexanthony - Polaris Dream"). With no
   title to go by (a video YouTube won't describe), it keeps the name the downloader gave it. Curate reads past the rest ("[HQ]", uploader junk).
 - Each song is fetched once: `fetched.json`, next to the log, remembers it by the song its link points at (its `file` and `link`), and a song
-  brought from Spotify from that very upload counts too. `--again` fetches it anyway; `--dry-run` only says which song each link is and what
+  brought from Spotify from that very upload counts too. So does a song in the library whose log row says `downloaded from` that link, followed
+  through the log to where it is now ("In your library already, as …"). `--again` fetches it anyway; `--dry-run` only says which song each link is and what
   it would be called.
 - Unlike **Bring to local**, a link can be anything the person chose: a fan upload, sped up, cut or another mix. Curate and your checks decide
   whether it goes in, as for any download: compare it with the record (`videos`, `same`) and hold it back when it isn't the version it says it is.
@@ -262,7 +263,7 @@ location, `pressling/pressling.toml` (`--config` or `$PRESSLING_CONFIG` override
 `music-curator/curator.toml`, are still found), and every command then finds it. To change folders, use its Settings page. It reads the
 library, the log and (optional `[paths]` keys) a `review` folder and a `review_list` Markdown file with one
 `- **Artist - Title**: reason` per song. The page never changes music (Looks right on Double-check only writes its check in the log); answers land in `decisions.json` next to the log, keyed
-`<kind>:<area>/<relative path>`, and `pressling decisions` lists them. Play counts land in `plays.json` beside it, keyed by artist and title, so a count follows a song to another folder or a better copy. Each entry also has the time of each play since 0.1.47 (`times`) and what was known of the ones before (`earlier`, their first and last): the page's History reads them, so keep both if you ever edit an entry. Playlists made in the app are in `own_playlists.json`, keyed the same way: if you change a song's artist or title, it shows as not here in those playlists, so tell the person.
+`<kind>:<area>/<relative path>`, and `pressling decisions` lists them. Play counts land in `plays.json` beside it, keyed by artist and title, so a count follows a song to another folder or a better copy. Each entry also has the time of each play since 0.1.47 (`times`) and what was known of the ones before (`earlier`, their first and last): the page's History reads them, so keep both if you ever edit an entry. Playlists made in the app are in `own_playlists.json`, keyed the same way: if you change a song's artist or title, it shows as not here in those playlists, so tell the person. A smart playlist there has no songs, only `smart`: its `rules` (the Songs page's filters, as its link writes them), its `sort` (`plays:-1`) and maybe `most`. The page works out which songs fit, so Save as files and Send to Spotify take its songs from the page. Change its rules with the person's say-so only, and never add songs to it by hand.
 
 To act on them, run `pressling apply --dry-run`, show the person what it would do, and after their OK run `pressling apply`. Nothing
 is deleted: old copies go to a `Set aside` folder next to the log, and every change is logged. The page's **Curate** button does the same work (and, if the person ticks the box, the `drop` answers too), so answers may already be done by the time you look.

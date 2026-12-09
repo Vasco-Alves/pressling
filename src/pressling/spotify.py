@@ -922,9 +922,11 @@ def add_known(client, collection, song_id, names):
     return dict(added=len(added), message=_added_words(added, already, missing, refused, stopped))
 
 
-def send_playlist(client, collection, list_id):
-    """Put one of your local playlists on Spotify. Spotify doesn't let apps add local files, so the playlist is made if it isn't there yet, and its songs wait on your to-do for you to drag in."""
+def send_playlist(client, collection, list_id, ids=None):
+    """Put one of your local playlists on Spotify. Spotify doesn't let apps add local files, so the playlist is made if it isn't there yet, and its songs wait on your to-do for you to drag in.
+    A smart playlist's songs are the ones the page sends (ids): the page works them out from its rules."""
     from . import own_playlists  # here because it needs the web app's module loaded first
+    from .export import picked
     until = _wait_until(collection.paths)
     if until:
         return dict(sent=0, message=f"Spotify asked to wait until {until:%H:%M}. Try again after that.")
@@ -932,7 +934,7 @@ def send_playlist(client, collection, list_id):
     playlist = next((p for p in own_playlists.listed(collection) if p["id"] == list_id), None)
     if not playlist:
         return dict(sent=0, message="That playlist isn't there any more. Read the library again.")
-    name, members = playlist["name"], [collection.songs[i] for i in playlist["ids"]]
+    name, members = playlist["name"], picked(collection, ids) if "smart" in playlist else [collection.songs[i] for i in playlist["ids"]]
     songs = [s for s in members if s["area"] == "library"]
     if not songs:
         return dict(sent=0, message="None of its songs are in your library yet, so there's nothing to send.")
@@ -1015,6 +1017,6 @@ def run_add(server, song_id, names):
     return _with_client(server, lambda client, collection: add_known(client, collection, song_id, names))
 
 
-def run_send(server, list_id):
+def run_send(server, list_id, ids=None):
     """Answer the page's Send to Spotify button."""
-    return _with_client(server, lambda client, collection: send_playlist(client, collection, list_id))
+    return _with_client(server, lambda client, collection: send_playlist(client, collection, list_id, ids))

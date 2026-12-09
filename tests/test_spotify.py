@@ -1239,6 +1239,28 @@ class SendingALocalPlaylist(Checking):
         self.assertIn("nothing to send", self.send(fake, self.make())["message"])
         self.assertEqual(fake.made, [])
 
+    def smart(self):
+        return own_playlists.handle(self.collection, "/api/playlists/smart", dict(name=self.NAME, rules=dict(genre="Acid")))["made"]["id"]
+
+    def test_a_smart_playlists_songs_are_the_ones_the_page_sends(self):  # the page works them out from its rules
+        by_file = {s["file"]: s["id"] for s in self.collection.songs.values()}
+        result = spotify.send_playlist(self.client(FakeSpotify({})), self.collection, self.smart(), [by_file["B - Two.mp3"], "not a song", "/music/A - One.mp3"])
+        self.assertEqual(result["sent"], 1)
+        self.assertEqual(self.note("B - Two"), ("add", self.NAME))
+        self.assertNotIn("playlist:library/Acid/A - One.mp3", self.saved())
+
+    def test_a_smart_playlist_the_page_sends_no_songs_for_sends_nothing(self):
+        fake = FakeSpotify({})
+        self.assertIn("nothing to send", spotify.send_playlist(self.client(fake), self.collection, self.smart())["message"])
+        self.assertEqual(fake.made, [])
+
+    def test_the_page_cant_change_what_a_playlist_of_songs_sends(self):
+        by_file = {s["file"]: s["id"] for s in self.collection.songs.values()}
+        result = spotify.send_playlist(self.client(FakeSpotify({})), self.collection, self.make("A - One"), [by_file["B - Two.mp3"]])
+        self.assertEqual(result["sent"], 1)
+        self.assertEqual(self.note("A - One"), ("add", self.NAME))
+        self.assertNotIn("playlist:library/Acid/B - Two.mp3", self.saved())
+
     def test_a_song_not_in_the_library_yet_is_left_out(self):  # the to-do only lists finished songs
         waiting = write_mp3(os.path.join(self.review, "Rev - Song.mp3"), artist="Rev", title="Song", album="")
         self.collection.refresh()

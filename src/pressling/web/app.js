@@ -158,13 +158,19 @@ async function load() {
 
 const OWN = "own:"; // how the Songs page tells a playlist made here from a Spotify one, which can have the same name
 const ownList = (key) => (S.meta.own_playlists || []).find((p) => OWN + p.id === key);
+const isSmart = (p) => !!(p && p.smart); // a smart playlist keeps rules, not songs: its songs are the ones they let through now
+const smartHref = (p) => `#/songs?${q2({ smart: p.id })}`;
 const listName = (key) => (key.startsWith(OWN) ? (ownList(key) || { name: "A deleted playlist" }).name : key);
 function indexLists() {
-  const own = S.meta.own_playlists || [], spotify = S.meta.my_playlists || [];
-  S.lists = new Map([...spotify.map((p) => [p.name, p.ids]), ...own.map((p) => [OWN + p.id, p.ids])].map(([key, ids]) => [key, new Map(ids.map((id, i) => [id, i]))]));
+  const own = S.meta.own_playlists || [], spotify = S.meta.my_playlists || [], places = (ids) => new Map(ids.map((id, i) => [id, i]));
+  S.lists = new Map([...spotify.map((p) => [p.name, places(p.ids)]), ...own.filter((p) => !isSmart(p)).map((p) => [OWN + p.id, places(p.ids)])]);
   const whereIs = (lists, key = "ids") => { const m = new Map(); for (const p of lists) for (const id of p[key] || []) m.set(id, [...(m.get(id) || []), p.name]); return m; };
   S.inSpotify = whereIs(spotify);
   S.streamedIn = whereIs(spotify, "streamed"); // the playlists that have a song only as Spotify's own copy: your file isn't in them
+  for (const p of own.filter(isSmart)) { // a smart playlist's songs, from its rules: after the others, since its rules can look in them (your favourites too)
+    p.ids = smartSongs(p).map((s) => s.id);
+    S.lists.set(OWN + p.id, places(p.ids));
+  }
   S.inOwn = whereIs(own);
   paintHearts();
   paintRailLists();
@@ -172,10 +178,11 @@ function indexLists() {
 function paintRailLists() { // the space under the menu: Favourites first, then the playlists made here, then Spotify's
   const box = $("#rail-lists");
   if (!box || !S.meta) return;
-  const here = new URLSearchParams(location.hash.split("?")[1] || "").get("playlist") || "";
-  const row = (key, name, count, mark) => el("a", { class: `rail-list${here === key ? " on" : ""}`, href: `#/songs?${q2({ playlist: key, area: "all" })}`, title: name }, mark || null, el("span", { class: "rail-name" }, name), el("span", { class: "rail-count" }, fmt(count)));
+  const shown = new URLSearchParams(location.hash.split("?")[1] || ""), here = shown.get("smart") ? OWN + shown.get("smart") : shown.get("playlist") || "";
+  const row = (key, name, count, mark, href = `#/songs?${q2({ playlist: key, area: "all" })}`, title = name) => el("a", { class: `rail-list${here === key ? " on" : ""}`, href, title }, mark || null, el("span", { class: "rail-name" }, name), el("span", { class: "rail-count" }, fmt(count)));
   const own = [...(S.meta.own_playlists || [])].sort((a, b) => (b.name === FAVOURITES) - (a.name === FAVOURITES)), spotify = (S.meta.my_playlists || []).filter((p) => p.ids.length).sort((a, b) => a.name.localeCompare(b.name));
-  box.replaceChildren(...[own.length ? el("div", { class: "rail-head" }, "Local") : null, ...own.map((p) => row(OWN + p.id, p.name, p.ids.length, p.name === FAVOURITES ? icon("heart", 13, "rail-heart") : null)),
+  box.replaceChildren(...[own.length ? el("div", { class: "rail-head" }, "Local") : null, ...own.map((p) => (isSmart(p) ? row(OWN + p.id, p.name, p.ids.length, icon("sparkle", 13, "rail-smart"), smartHref(p), ((w) => (w === p.name ? w : `${p.name}: ${w}`))(rulesWords(p.smart.rules) || "Every song in your library"))
+      : row(OWN + p.id, p.name, p.ids.length, p.name === FAVOURITES ? icon("heart", 13, "rail-heart") : null))),
     spotify.length ? el("div", { class: "rail-head", title: "Your Spotify playlists, with only the songs you have as files" }, "On Spotify") : null, ...spotify.map((p) => row(p.name, p.name, p.ids.length))].filter(Boolean));
 }
 const playlistChores = () => !extra("spotify") ? 0 : [...waitingToAdd(), ...waitingToTakeOut()].reduce((n, [, d]) => n + lines(d.note).length, 0) + sum(((S.meta.spotify || {}).to_remove || []).map((r) => r.count));
@@ -560,6 +567,7 @@ async function pageHistory() {
 
 /* ---------- songs ---------- */
 const AREAS = { library: "In your library", review: "Not in the library yet", inbox: "In your downloads", all: "Everything" };
+const daysSince = (iso) => (iso ? (Date.now() - new Date(iso)) / 864e5 : Infinity); // how many days ago it was. Never is the longest ago
 function matcher(f) {
   const words = fold(f.q).split(/\s+/).filter(Boolean);
   return (s) => {
@@ -576,6 +584,10 @@ function matcher(f) {
     if (f.decade && f.decade !== "none" && !(s.year && Math.floor(+s.year / 10) * 10 === +f.decade)) return false;
     if (f.from && !(s.year && +s.year >= +f.from)) return false;
     if (f.to && !(s.year && +s.year <= +f.to)) return false;
+    if (f.plays && (f.plays === "never" ? s.plays > 0 : !(s.plays >= +f.plays))) return false;
+    if (f.heard && (+f.heard > 0 ? !(daysSince(s.played) <= +f.heard) : daysSince(s.played) < -f.heard)) return false; // played lately, or not for a while (never played counts as a while)
+    if (f.added && !(daysSince(s.added) <= +f.added)) return false;
+    if (f.fav && isFavourite(s) !== (f.fav === "yes")) return false;
     if (words.length) {
       s._hay = s._hay || fold(`${s.artist} ${s.title} ${s.album} ${genresOf(s).join(" ")} ${s.label} ${s.file}`);
       if (!words.every((w) => s._hay.includes(w))) return false;
@@ -599,21 +611,62 @@ const NEWEST_FIRST = { plays: "Most played first", played: "Last played first", 
 const SORT_WORDS = { artist: ["Artist, A to Z", "Artist, Z to A"], added: ["Oldest in your library", "Newest in your library"], played: ["Played longest ago", "Last played"], plays: ["Least played", "Most played"], year: ["Year, oldest first", "Year, newest first"], album: ["Album, A to Z", "Album, Z to A"], genre: ["Genre, A to Z", "Genre, Z to A"], secs: ["Shortest first", "Longest first"], kbps: ["Lowest quality first", "Best quality first"], trust: ["Most sure first", "Least sure first"], playlist: ["Playlist order", "Playlist order, turned round"] }; // each order in words: rising, then falling
 const SORT_CHOICES = [["artist", 1], ["added", -1], ["played", -1], ["plays", -1], ["year", -1], ["year", 1], ["album", 1], ["genre", 1], ["secs", -1], ["kbps", -1], ["trust", 1]]; // the Songs page's Sort menu
 const sortWords = ({ key, dir }) => (SORT_WORDS[key] || [key, key])[dir > 0 ? 0 : 1];
+/* Smart playlists: the Songs page's filters kept under a name, with an order and, if you like, a most. The app only keeps the rules: which songs fit is worked out here, now */
+const SMART_KEYS = ["q", "genre", "decade", "trust", "album", "artist", "label", "playlist", "country", "from", "to", "spotify", "area", "plays", "heard", "added", "fav"];
+const rulesOf = (f) => Object.fromEntries(SMART_KEYS.map((k) => [k, String(f[k] || "").trim()]).filter(([k, v]) => v && !(k === "area" && v === "library"))); // the filters that are set, as the app keeps them
+const filterOf = (rules) => ({ ...Object.fromEntries(SMART_KEYS.map((k) => [k, ""])), ...(rules || {}), area: (rules || {}).area || "library" });
+const sameRules = (a, b) => SMART_KEYS.every((k) => (a[k] || "") === (b[k] || ""));
+const sortOf = (text) => { const [key, dir] = String(text || "").split(":"); return SORT_WORDS[key] && key !== "playlist" ? { key, dir: dir === "-1" ? -1 : 1 } : { key: "artist", dir: 1 }; };
+const sortText = ({ key, dir }) => `${key}:${dir}`;
+function smartSongs(p) { // the songs that fit its rules now, in its order, as many as it holds
+  const list = S.songs.filter(matcher(filterOf(p.smart.rules))).sort(comparator(sortOf(p.smart.sort)));
+  return p.smart.most ? list.slice(0, p.smart.most) : list;
+}
+const spanWords = (days, a) => (days === 7 ? `${a ? "a " : ""}week` : days === 30 ? `${a ? "a " : ""}month` : days === 365 ? `${a ? "a " : ""}year` : days % 30 === 0 ? `${days / 30} months` : plural(days, "day"));
+function rulesWords(r) { // a smart playlist's rules in a line: "Hard Trance · 1995–1998 · Played 10 times or more"
+  r = r || {};
+  const years = r.from && r.to ? (r.from === r.to ? r.from : `${r.from}–${r.to}`) : r.from ? `From ${r.from}` : r.to ? `Up to ${r.to}` : "";
+  return [r.q ? `“${r.q}”` : "", r.genre, r.decade ? (r.decade === "none" ? "No year" : `The ${r.decade}s`) : "", years, r.artist ? `Artist: ${r.artist}` : "", r.album ? `Album: ${r.album}` : "", r.label ? `Label: ${r.label}` : "",
+    r.country ? `Country: ${r.country}` : "", r.playlist ? `In ${listName(r.playlist)}` : "", r.trust && TRUST[r.trust] ? TRUST[r.trust].label : "", r.spotify ? (r.spotify === "yes" ? "On a Spotify list" : "On no Spotify list") : "",
+    r.plays ? (r.plays === "never" ? "Never played" : r.plays === "1" ? "Played at least once" : `Played ${r.plays} times or more`) : "",
+    r.heard ? (+r.heard > 0 ? `Played in the last ${spanWords(+r.heard)}` : `Not played for ${spanWords(-r.heard, true)}`) : "", r.added ? `Added in the last ${spanWords(+r.added)}` : "",
+    r.fav ? (r.fav === "yes" ? "Favourites" : "Not favourites") : "", r.area && r.area !== "library" && !(r.playlist && r.area === "all") ? AREAS[r.area] : ""].filter(Boolean).join(" · "); // (a playlist's songs are looked for everywhere: no need to say so)
+}
+const orderWords = (smart) => `${sortWords(sortOf(smart.sort))}${smart.most ? `, the first ${fmt(smart.most)}` : ""}`;
 function pageSongs(params) {
-  const f = {}; for (const k of ["q", "genre", "decade", "trust", "album", "artist", "label", "playlist", "country", "from", "to", "spotify"]) f[k] = params.get(k) || "";
+  const f = {}; for (const k of [...SMART_KEYS, "smart"]) f[k] = params.get(k) || "";
   if (!extra("curator")) f.trust = ""; // an old link can't filter by something that isn't shown
   if (!extra("spotify")) f.spotify = "";
   f.area = params.get("area") || "library";
   if (NEWEST_FIRST[params.get("sort")]) S.sort = { key: params.get("sort"), dir: -1 };
-  if (f.playlist) S.sort = { key: "playlist", dir: 1 };
+  let fresh = !params.has("edited"); // a smart playlist opened from its link shows its rules as they're saved. With "edited", the filters you were changing
+  if (isSmart(ownList(f.playlist))) { f.smart = f.playlist.slice(OWN.length); fresh = true; } // a link to it as a playlist, from a song's panel
+  let smart = f.smart ? ownList(OWN + f.smart) : null;
+  if (f.smart && !isSmart(smart)) { toast("That smart playlist isn't there any more."); f.smart = ""; smart = null; }
+  if (smart && fresh) Object.assign(f, filterOf(smart.smart.rules));
+  if (f.playlist && !smart) S.sort = { key: "playlist", dir: 1 };
+  if (smart) S.sort = sortOf(fresh ? smart.smart.sort : params.get("sort") || smart.smart.sort);
   const inScope = () => (f.area === "all" ? S.songs : S.songs.filter((s) => s.area === f.area));
   const results = el("div"), countLine = el("p", { class: "count-line" }), chips = el("div", { class: "actions" }), head = el("div");
   const exporter = exportControls(() => [listName(f.playlist), f.album, f.label, f.artist, f.genre, f.q.trim()].find(Boolean) || S.meta.library || "Library");
   const adder = el("button", { class: "btn small", type: "button", onclick: () => addToList(S.list, plural(S.list.length, "song")) }, icon("plus", 14), "Add to playlist");
 
-  const sync = () => { const qs = q2({ ...f, area: f.area === "library" ? "" : f.area }); history.replaceState(history.state, "", `#/songs${qs ? `?${qs}` : ""}`); };
+  const edited = () => !!smart && !(sameRules(rulesOf(f), smart.smart.rules) && sortText(S.sort) === smart.smart.sort); // a smart playlist's filters changed here, and not saved
+  const sync = () => {
+    const qs = smart ? q2({ smart: f.smart, ...(edited() ? { edited: "1", ...rulesOf(f), sort: sortText(S.sort) } : {}) }) : q2({ ...f, area: f.area === "library" ? "" : f.area }); // a smart playlist as it's saved: its link says only which it is
+    history.replaceState(history.state, "", `#/songs${qs ? `?${qs}` : ""}`);
+  };
+  const ownHere = () => (smart ? null : ownList(f.playlist)); // a playlist of songs you put in: they can be moved in it, and taken out
+  async function saveRules() { // the filters as they are now become its rules
+    const r = await post("/api/playlists/smart", { list: smart.id, rules: rulesOf(f), sort: sortText(S.sort), most: smart.smart.most || null });
+    if (r.error) return toast(r.error);
+    tookLists(r);
+    smart = ownList(OWN + f.smart) || smart;
+    toast(`Saved. ${smart.name} goes by these filters now.`);
+    update();
+  }
   const canMove = (list) => { // only with the whole playlist showing, in its own order, so "above that song" means one thing
-    const own = ownList(f.playlist);
+    const own = ownHere();
     return !!own && S.songView !== "grid" && S.sort.key === "playlist" && list.length === own.ids.length;
   };
   async function moveRow(row, before) {
@@ -627,11 +680,11 @@ function pageSongs(params) {
     S.list = [...ownList(f.playlist).ids];
   }
   function paintHead(list) {
-    const own = ownList(f.playlist);
+    const own = ownHere();
     countLine.textContent = `${plural(list.length, "song")} · ${longTime(sum(list.map((s) => s.secs)))}${list.length > 1 && canMove(list) ? " · drag a song to move it" : ""}`;
     exporter.counted();
     adder.disabled = !list.length;
-    head.replaceChildren(...(own ? [ownHead(own, list)] : !list.length ? [] : f.playlist ? [playlistHead(f.playlist, list)] : f.album ? [albumHead(list)] : f.label ? [labelHead(f.label, list)] : f.artist ? [artistHead(f.artist, list)] : []));
+    head.replaceChildren(...(smart ? [smartHead(smart, list, { edited: edited(), save: saveRules, undo: () => { location.hash = smartHref(smart); }, f })] : own ? [ownHead(own, list)] : !list.length ? [] : f.playlist ? [playlistHead(f.playlist, list)] : f.album ? [albumHead(list)] : f.label ? [labelHead(f.label, list)] : f.artist ? [artistHead(f.artist, list)] : []));
   }
   async function takeOut(s, row) { // the row goes by itself, so you keep your place in a long list
     const own = ownList(f.playlist), r = await post("/api/playlists/remove", { list: own.id, ids: [s.id] });
@@ -646,21 +699,22 @@ function pageSongs(params) {
     sync();
     results.replaceChildren();
     S.observers.forEach((o) => o.disconnect()); S.observers = [];
-    if (!f.playlist && S.sort.key === "playlist") S.sort = { key: "artist", dir: 1 };
+    if ((!f.playlist || smart) && S.sort.key === "playlist") S.sort = smart ? sortOf(smart.smart.sort) : { key: "artist", dir: 1 };
+    fromBox.value = f.from; toBox.value = f.to; // (a year's chip can take them away)
     const order = S.sort.key === "playlist" ? S.lists.get(f.playlist) : null; // a playlist stays in its own order until you sort it by a column
-    const list = S.songs.filter(matcher(f)).sort(order ? (a, b) => order.get(a.id) - order.get(b.id) : comparator(S.sort));
+    const all = S.songs.filter(matcher(f)).sort(order ? (a, b) => order.get(a.id) - order.get(b.id) : comparator(S.sort)), list = smart && smart.smart.most ? all.slice(0, smart.smart.most) : all;
     S.list = list.map((s) => s.id);
-    S.listName = [listName(f.playlist), f.album, f.label, f.artist, f.genre, f.q.trim() ? `Search “${f.q.trim()}”` : "", f.country, f.from ? (f.from === f.to ? `${f.from}` : `${f.from}–${f.to}`) : "", f.decade && f.decade !== "none" ? `The ${f.decade}s` : ""].find(Boolean) || (f.area === "library" ? "All your songs" : AREAS[f.area]) || "Songs"; // what a queue played from here is called among the earlier ones
+    S.listName = smart ? smart.name : [listName(f.playlist), f.album, f.label, f.artist, f.genre, f.q.trim() ? `Search “${f.q.trim()}”` : "", f.country, f.from ? (f.from === f.to ? `${f.from}` : `${f.from}–${f.to}`) : "", f.decade && f.decade !== "none" ? `The ${f.decade}s` : ""].find(Boolean) || (f.area === "library" ? "All your songs" : AREAS[f.area]) || "Songs"; // what a queue played from here is called among the earlier ones
     paintHead(list);
     chips.replaceChildren(...[["playlist", "Playlist"], ["album", "Album"], ["artist", "Artist"], ["label", "Label"], ["country", "Country"]].filter(([k]) => f[k]).map(([k, w]) => chipOff(`${w}: ${k === "playlist" ? listName(f[k]) : f[k]}`, () => { f[k] = ""; update(); })),
       ...(f.from ? [chipOff(f.from === f.to ? `Year: ${f.from}` : `Years: ${f.from}–${f.to}`, () => { f.from = f.to = ""; update(); })] : [])); // (the order is the Sort menu's to show)
     paintSort();
-    const own = ownList(f.playlist);
+    const own = ownHere();
     if (!list.length) { // and when a search or a filter is why, a way back out of it (a playlist stays chosen: it's what you're looking in)
-      const searched = !!f.q.trim(), narrowed = ["genre", "decade", "trust", "spotify", "album", "artist", "label", "country", "from", "to"].some((k) => f[k]);
+      const searched = !!f.q.trim(), narrowed = ["genre", "decade", "trust", "spotify", "album", "artist", "label", "country", "from", "to", "plays", "heard", "added", "fav"].some((k) => f[k]);
       const clear = searched || narrowed ? el("button", { class: "btn small", type: "button", onclick: () => { const qs = q2({ playlist: f.playlist, area: f.area === "library" ? "" : f.area }); location.hash = `#/songs${qs ? `?${qs}` : ""}`; } },
         icon("x", 14), searched && narrowed ? "Clear the search and filters" : searched ? "Clear the search" : "Clear the filters") : null;
-      return results.replaceChildren(emptyNote(own && !own.ids.length ? "Nothing in this playlist yet. Find a song and press + to add it." : Packs.words().empty.songs, clear));
+      return results.replaceChildren(emptyNote(smart ? "No songs fit these filters. Loosen one above." : own && !own.ids.length ? "Nothing in this playlist yet. Find a song and press + to add it." : Packs.words().empty.songs, smart ? null : clear));
     }
     S.songView === "grid" ? renderTiles(results, list) : renderTable(results, list, update, own ? takeOut : null, canMove(list) ? moveRow : null);
   }
@@ -672,7 +726,7 @@ function pageSongs(params) {
   const search = el("input", { type: "search", placeholder: "Search artist, title, album…", value: f.q, "aria-label": "Search", id: "song-search", oninput: (e) => { f.q = e.target.value; update(); } });
   const sorter = el("select", { "aria-label": "Sort", onchange: (e) => { const [key, dir] = e.target.value.split(":"); S.sort = { key, dir: +dir }; update(); } });
   const paintSort = () => { // the orders to pick from, the one in use picked: a playlist's own order in a playlist, and whatever order a column's heading made
-    const choices = [...(f.playlist ? [["playlist", 1]] : []), ...SORT_CHOICES.filter(([k]) => k !== "trust" || extra("curator"))];
+    const choices = [...(f.playlist && !smart ? [["playlist", 1]] : []), ...SORT_CHOICES.filter(([k]) => k !== "trust" || extra("curator"))]; // (a smart playlist has an order of its own)
     if (!choices.some(([k, d]) => k === S.sort.key && d === S.sort.dir)) choices.push([S.sort.key, S.sort.dir]);
     sorter.replaceChildren(...choices.map(([key, dir]) => el("option", { value: `${key}:${dir}`, selected: key === S.sort.key && dir === S.sort.dir }, sortWords({ key, dir }))));
   };
@@ -682,6 +736,19 @@ function pageSongs(params) {
     el("button", { type: "button", class: S.songView === "grid" ? "on" : "", "aria-label": "Covers", title: "Covers", onclick: () => { S.songView = "grid"; paintToggle(); update(); } }, icon("grid", 16)));
   paintToggle();
 
+  const yearBox = (key, words) => el("input", { type: "number", min: 1000, max: 2999, step: 1, placeholder: key === "from" ? "From" : "To", value: f[key], "aria-label": words,
+    onchange: (e) => { const v = e.target.value.trim(); f[key] = /^\d{4}$/.test(v) ? v : ""; e.target.value = f[key]; update(); } });
+  const fromBox = yearBox("from", "From the year"), toBox = yearBox("to", "Up to the year");
+  const more = el("div", { class: "filters-more", hidden: !(params.get("more") === "1" || S.moreFilters || ["from", "to", "plays", "heard", "added", "fav"].some((k) => f[k])) }, // open whenever one of them is in use
+    el("span", { class: "more-years" }, "Years", fromBox, "–", toBox),
+    pick("Times played", "plays", [["", "Plays: any"], ["never", "Never played"], ["1", "Played at least once"], ["5", "Played 5 times or more"], ["10", "Played 10 times or more"], ["25", "Played 25 times or more"]]),
+    pick("Last played", "heard", [["", "Last played: any"], ["7", "Played in the last week"], ["30", "Played in the last month"], ["90", "Played in the last 3 months"], ["-30", "Not played for a month"], ["-90", "Not played for 3 months"], ["-180", "Not played for 6 months"], ["-365", "Not played for a year"]]),
+    pick("Added", "added", [["", "Added: any"], ["7", "Added in the last week"], ["30", "Added in the last month"], ["90", "Added in the last 3 months"], ["365", "Added in the last year"]]),
+    pick("Favourites", "fav", [["", "Favourites: any"], ["yes", "Only favourites"], ["no", "Not favourites"]]));
+  const moreButton = el("button", { class: "btn small more-filters", type: "button", "aria-expanded": String(!more.hidden), title: "Years, how often and how lately you played, when you added, favourites",
+    onclick: () => { more.hidden = !more.hidden; S.moreFilters = !more.hidden; moreButton.setAttribute("aria-expanded", String(!more.hidden)); } }, icon("sliders", 14), "More filters");
+  const smartSaver = el("button", { class: "btn small", type: "button", hidden: !!smart, title: "Keep these filters as a playlist that fills itself: songs join it as they come to fit, and leave when they stop", onclick: () => smartBox(null, f) }, icon("sparkle", 14), "Save as smart playlist");
+  if (params.get("more") === "1") toast("Choose the songs with the filters, then press Save as smart playlist.");
   view.replaceChildren(el("div", {},
     el("div", { class: "page-head" }, el("h1", {}, "Songs")),
     el("div", { class: "filters" },
@@ -691,8 +758,8 @@ function pageSongs(params) {
       pick("Decade", "decade", [["", "All years"], ...decades.map(([d, c]) => [d, `${d}s (${c})`]), ["none", "No year"]]),
       extra("curator") ? pick("How sure", "trust", [["", "How sure: any"], ...Object.entries(TRUST).map(([k, t]) => [k, t.label])]) : null,
       (S.meta.my_playlists || []).length ? pick("Spotify lists", "spotify", [["", "Spotify lists: any"], ["yes", `On a Spotify list (${fmt(onLists)})`], ["no", `On no Spotify list (${fmt(inScope().length - onLists)})`]]) : null,
-      sorter, toggle),
-    chips, head, el("div", { class: "list-head" }, countLine, el("div", { class: "actions" }, adder, exporter.button)), exporter.panel, results));
+      moreButton, sorter, toggle), more,
+    chips, head, el("div", { class: "list-head" }, countLine, el("div", { class: "actions" }, adder, smartSaver, exporter.button)), exporter.panel, results));
   update();
 }
 function sortable(box, selector, moved) { // drag a row to a new place, or use Alt and the arrow keys. moved(row, before): before is the row it now goes in front of, or null for the end
@@ -800,7 +867,7 @@ function playlistSaver(count) { // every playlist at once, as files other player
   let field = null;
   const go = el("button", { class: "btn primary small", type: "button", disabled: true, onclick: async () => {
     go.disabled = true;
-    const r = await post("/api/export/playlists", { folder: field.value() });
+    const r = await post("/api/export/playlists", { folder: field.value(), smart: Object.fromEntries((S.meta.own_playlists || []).filter(isSmart).map((p) => [p.id, p.ids])) }); // (a smart one's songs are worked out here)
     if (r.error) { go.disabled = false; return toast(r.error); }
     store("curator-playlist-folder", field.value());
     const words = `Saved ${plural(r.saved, "playlist")} to ${r.folder}.${r.left.length ? ` Left alone, because a different file already has that name: ${r.left.join(", ")}.` : ""}`;
@@ -1066,10 +1133,11 @@ function labelItems() {
 function playlistItems() { // the ones made here, then your Spotify playlists as far as your files go
   const item = (p, key, line) => {
     const songs = p.ids.map((id) => S.byId.get(id)).filter(Boolean), genre = (tally(songs.map((s) => s.genre))[0] || [""])[0];
-    return { own: key !== p.name, name: p.name, songs, year: Math.max(0, ...yearsOf(songs)), lines: [line(songs.length), genre, (p.description || "").replace(/\s+/g, " ")].filter(Boolean), // (your own description, on one line, cut short where the card ends)
-      href: `#/songs?${q2({ playlist: key, area: "all" })}`, hay: fold(`${p.name} ${p.description || ""} ${songs.map((s) => `${s.artist} ${s.genre}`).join(" ")}`) };
+    const rules = isSmart(p) ? rulesWords(p.smart.rules) || "Every song in your library" : "";
+    return { own: key !== p.name, name: p.name, songs, year: Math.max(0, ...yearsOf(songs)), lines: [line(songs.length), rules || genre, (p.description || "").replace(/\s+/g, " ")].filter(Boolean), // (a smart one's rules where the others have their genre. Your own description, on one line, cut short where the card ends)
+      href: isSmart(p) ? smartHref(p) : `#/songs?${q2({ playlist: key, area: "all" })}`, hay: fold(`${p.name} ${p.description || ""} ${rules} ${songs.map((s) => `${s.artist} ${s.genre}`).join(" ")}`) };
   };
-  return [...[...(S.meta.own_playlists || [])].sort((a, b) => (b.name === FAVOURITES) - (a.name === FAVOURITES)).map((p) => item(p, OWN + p.id, (n) => (p.away.length ? `${fmt(n)} of ${fmt(n + p.away.length)} here` : n ? plural(n, "song") : "No songs yet"))),
+  return [...[...(S.meta.own_playlists || [])].sort((a, b) => (b.name === FAVOURITES) - (a.name === FAVOURITES)).map((p) => item(p, OWN + p.id, (n) => (isSmart(p) ? (n ? `Smart · ${plural(n, "song")}` : "Smart · none fit yet") : p.away.length ? `${fmt(n)} of ${fmt(n + p.away.length)} here` : n ? plural(n, "song") : "No songs yet"))),
     ...(S.meta.my_playlists || []).map((p) => item(p, p.name, (n) => `${fmt(n)} of ${fmt(p.total)} here`)).filter((x) => x.songs.length)];
 }
 function artistItems() {
@@ -1152,7 +1220,7 @@ function aboutBox(p) { // what you wrote about one of your playlists, under its 
   show(false);
   return box;
 }
-function ownHead(p, songs) {
+function listButtons(p, songs) { // Send to Spotify, Rename and Delete, for a playlist of yours
   const changed = (r) => { tookLists(r); route(); return ""; };
   const rename = el("button", { class: "btn small", type: "button", onclick: () => nameBox("Rename this playlist", "Rename", p.name, async (name) => {
     const r = await post("/api/playlists/rename", { list: p.id, name });
@@ -1172,7 +1240,7 @@ function ownHead(p, songs) {
     const go = el("button", { class: "btn primary small", type: "button", onclick: async () => {
       go.disabled = true;
       go.textContent = "Sending…";
-      const r = await post("/api/spotify/send", { list: p.id });
+      const r = await post("/api/spotify/send", { list: p.id, ...(isSmart(p) ? { ids: songs.map((s) => s.id) } : {}) }); // (a smart one's songs are worked out here)
       box.close();
       if (!(await safeLoad())) return;
       if (r.sent) location.hash = "#/add?tab=todo"; else route();
@@ -1181,6 +1249,10 @@ function ownHead(p, songs) {
     return [el("p", { class: "note" }, `This makes a private playlist called ${p.name} on your Spotify, if you don't have one already. Spotify doesn't let apps add local files, so its songs then wait on your Spotify to-do for you to drag in.`),
       el("p", { class: "note" }, "If a Spotify tab opens, approve it there."), el("div", { class: "modal-go" }, el("button", { class: "linkish", type: "button", onclick: () => box.close() }, "Cancel"), go)];
   }) }, icon("export", 14), "Send to Spotify") : null;
+  return { changed, rename, remove, send };
+}
+function ownHead(p, songs) {
+  const { changed, rename, remove, send } = listButtons(p, songs);
   const there = (S.meta.my_playlists || []).find((x) => fold(x.name) === fold(p.name)), both = there ? songs.filter((s) => there.ids.includes(s.id)).length : 0;
   const away = p.away.length ? el("details", { class: "twin" }, el("summary", {}, `Show the ${plural(p.away.length, "song")} you don't have`),
     el("div", { class: "scroll" }, el("ul", { class: "away-list" }, p.away.map((name) => el("li", {}, name)))),
@@ -1193,6 +1265,50 @@ function ownHead(p, songs) {
     facts: [["You have", songs.length ? `${plural(songs.length, "song")} · ${longTime(sum(songs.map((s) => s.secs)))}` : ""], ["Not here", p.away.length ? plural(p.away.length, "song") : ""], ["On Spotify", there ? `${fmt(both)} of ${plural(songs.length, "song")}, in the playlist with this name` : ""], ["Genres", namesIn(songs, "genre", 4)], ["Years", yearSpan(yearsOf(songs))]] });
   (head.querySelector(".shelf-info .by") || head.querySelector(".shelf-info h2")).after(aboutBox(p)); // your description, under its name
   return head;
+}
+function smartHead(p, songs, o) { // a smart playlist over its songs: its rules, and a word when the filters above aren't them any more. o: { edited, save, undo, f }
+  const { rename, remove, send } = listButtons(p, songs);
+  const rules = o.edited ? rulesOf(o.f) : p.smart.rules, order = o.edited ? { sort: sortText(S.sort), most: p.smart.most } : p.smart; // with its filters changed here, it says what's shown, till you save or put them back
+  const edit = el("button", { class: "btn small", type: "button", title: "Its name, the order its songs go in, and how many it holds", onclick: () => smartBox(p, o.f) }, icon("sliders", 14), "Edit");
+  const below = o.edited ? el("div", { class: "smart-edited", role: "status" }, el("span", {}, "You've changed its filters. Make them its rules?"),
+    el("div", { class: "actions" }, el("button", { class: "linkish", type: "button", onclick: o.undo }, "Put them back"), el("button", { class: "btn primary small", type: "button", onclick: o.save }, "Save")))
+    : el("p", { class: "note smart-note" }, "It keeps itself up to date: songs join as they come to fit its rules, and leave when they stop. To change the rules, change the filters above.");
+  const head = shelfHead({ name: p.name, by: songs.length ? plural(new Set(songs.flatMap(artistsOf)).size, "artist") : "", songs, links: [edit, o.edited ? null : send, rename, remove], below, // (Spotify gets it as it's saved)
+    facts: [["Rules", rulesWords(rules) || "Every song in your library"], ["Order", orderWords(order)], ["You have", songs.length ? `${plural(songs.length, "song")} · ${longTime(sum(songs.map((s) => s.secs)))}` : ""], ["Genres", namesIn(songs, "genre", 4)], ["Years", yearSpan(yearsOf(songs))]] });
+  head.classList.add("smart-head");
+  (head.querySelector(".shelf-info .by") || head.querySelector(".shelf-info h2")).after(aboutBox(p)); // your description, under its name
+  return head;
+}
+function smartBox(p, f) { // a smart playlist's name, the order of its songs and how many it holds. Which songs go in is up to the Songs page's filters (f), kept as its rules
+  const rules = rulesOf(f), fits = S.songs.filter(matcher(f)).length, sort = S.sort.key === "playlist" ? { key: "artist", dir: 1 } : S.sort;
+  modal(p ? `Edit ${p.name}` : "New smart playlist", (box) => {
+    const said = el("p", { class: "modal-said", role: "alert" });
+    const name = el("input", { type: "text", maxlength: 100, value: p ? p.name : (rulesWords(rules) || sortWords(sort)).slice(0, 100), placeholder: "Playlist name", "aria-label": "Playlist name", spellcheck: "false", autocomplete: "off" });
+    const choices = SORT_CHOICES.filter(([k]) => k !== "trust" || extra("curator"));
+    if (!choices.some(([k, d]) => k === sort.key && d === sort.dir)) choices.push([sort.key, sort.dir]);
+    const order = el("select", { "aria-label": "In this order" }, choices.map(([key, dir]) => el("option", { value: `${key}:${dir}`, selected: key === sort.key && dir === sort.dir }, sortWords({ key, dir }))));
+    const most = el("input", { type: "number", min: 1, max: 10000, step: 1, value: p && p.smart.most ? p.smart.most : "", placeholder: "Every one", "aria-label": "At most this many songs" });
+    const count = el("p", { class: "note smart-count" }), counted = () => { const n = +most.value > 0 ? Math.min(fits, Math.round(+most.value)) : fits; count.textContent = `${plural(n, "song")} ${n === 1 ? "fits" : "fit"} now.`; };
+    most.addEventListener("input", counted);
+    counted();
+    const save = async (asNew) => {
+      const r = await post("/api/playlists/smart", { list: p && !asNew ? p.id : "", name: name.value, rules, sort: order.value, most: Math.round(+most.value) > 0 ? Math.round(+most.value) : null });
+      if (r.error) { said.textContent = r.error; return; }
+      box.close();
+      tookLists(r);
+      const made = r.made || p, to = smartHref(made);
+      toast(r.made ? `Made ${r.made.name}. It keeps itself up to date.` : `Saved ${made.name}.`);
+      if (location.hash === to) route(); else location.hash = to;
+    };
+    name.addEventListener("keydown", (e) => { if (e.key === "Enter") save(false); });
+    return [el("label", { class: "modal-field" }, el("span", {}, "Name"), name),
+      el("div", { class: "smart-rules" }, el("span", {}, "Songs that fit"), el("p", {}, rulesWords(rules) || "Every song in your library")),
+      el("p", { class: "note" }, "Which songs fit is up to the filters on the Songs page: change them there, then save again."),
+      el("div", { class: "smart-fields" }, el("label", {}, el("span", {}, "In this order"), order), el("label", {}, el("span", {}, "At most"), el("span", { class: "smart-most" }, most, "songs"))),
+      count, said,
+      el("div", { class: "modal-go" }, el("button", { class: "linkish", type: "button", onclick: () => box.close() }, "Cancel"),
+        p ? el("button", { class: "btn small", type: "button", onclick: () => save(true) }, "Save as a new one") : null, el("button", { class: "btn primary small", type: "button", onclick: () => save(false) }, p ? "Save" : "Make it"))];
+  });
 }
 function pageShelf(params, o) {
   const f = { q: params.get("q") || "", sort: params.get("sort") || "most", many: params.get("many") === "1" }, all = o.items();
@@ -1692,7 +1808,7 @@ function addToList(ids, what) { // one song or a whole list, into a playlist you
         if (new URLSearchParams(location.hash.split("?")[1] || "").get("playlist") === OWN + p.id) route();
       } }, icon("minus", 14), "Take out"));
     };
-    const mine = S.meta.own_playlists || [], yours = el("div", { class: "modal-list own" }), none = el("p", { class: "note", hidden: true }, "None of your playlists has that in its name. Make it starts a new one.");
+    const mine = (S.meta.own_playlists || []).filter((p) => !isSmart(p)), yours = el("div", { class: "modal-list own" }), none = el("p", { class: "note", hidden: true }, "None of your playlists has that in its name. Make it starts a new one.");
     const paint = () => { const found = mine.filter((p) => nameFits(p.name, name.value)); yours.replaceChildren(...found.map(row)); none.hidden = found.length > 0; return found; };
     name.addEventListener("input", paint);
     name.addEventListener("keydown", (e) => { // Enter starts a new playlist only when none of yours has that in its name. Otherwise it goes to the first one found, and Enter again adds it there
@@ -1775,6 +1891,7 @@ const newListButton = () => el("button", { class: "btn primary small", type: "bu
   location.hash = `#/songs?${q2({ playlist: OWN + r.made.id, area: "all" })}`;
   return "";
 }) }, icon("plus", 14), "New playlist");
+const newSmartButton = () => el("a", { class: "btn small", href: "#/songs?more=1", title: "Choose songs with the Songs page's filters, then keep them as a playlist that fills itself" }, icon("sparkle", 14), "New smart playlist");
 const IMPORT_MOST_BYTES = 7 << 20; // the app takes 8 MB at a time, and sending a file makes it a little longer
 let lastImport = null; // what the last import found, for the page it repaints
 async function playlistText(file) { // an .m3u8 is UTF-8. Older .m3u files are mostly in the Windows encoding
@@ -1852,7 +1969,7 @@ function pageAdd(params) {
     const filled = shelves.filter((x) => x.songs.length).length, saver = playlistSaver(filled), importer = playlistImporter();
     return pageShelf(params, { page: "add", title: "Playlists", items: () => shelves, groups: [["Local playlists", (x) => x.own, "None yet. Press New playlist, or Import one from another player."], ["Spotify playlists", (x) => !x.own, sp.ready ? "None yet. Press Check Spotify to see yours here." : "",
       `Your Spotify playlists, but only the songs you have as files, so you can play them here. The rest stay on Spotify.${sp.ready ? " Check Spotify brings in any changes." : ""}`]], mosaic: true, placeholder: "Search playlists, artists and genres…", none: sp.ready ? "No playlists yet. Make one, import one from another player, or press Check Spotify to bring yours in." : "No playlists yet. Make one, or import one from another player.", tabs: [tabs, saver.panel, importer.said],
-      tools: el("div", { class: "add-check" }, checker ? said : null, checker, filled ? saver.toggle : null, importer.input, importer.button, newListButton()), count: (n) => plural(n, "playlist") });
+      tools: el("div", { class: "add-check" }, checker ? said : null, checker, filled ? saver.toggle : null, importer.input, importer.button, newSmartButton(), newListButton()), count: (n) => plural(n, "playlist") });
   }
   const removing = (sp.to_remove || []).filter((r) => r.count), removeTotal = sum(removing.map((r) => r.count));
   const odd = (sp.to_remove || []).flatMap((r) => (r.odd || []).map((x) => [r.playlist, x.pos, x.song]));
@@ -3645,6 +3762,7 @@ function countListening() {
     else if (surprises.notes && now.getHours() === 3 && store("curator-3am") !== now.toDateString()) { store("curator-3am", now.toDateString()); toast(Packs.words().notes.late); } // once a night
     document.querySelectorAll(`td[data-plays="${s.id}"]`).forEach((n) => { n.textContent = fmt(s.plays); });
     document.querySelectorAll(`dd[data-plays="${s.id}"]`).forEach((n) => { n.textContent = playedWords(s); });
+    if ((S.meta.own_playlists || []).some((p) => isSmart(p) && (p.smart.rules.plays || p.smart.rules.heard || /^play/.test(p.smart.sort)))) indexLists(); // a smart playlist that goes by your plays takes this one into account
   });
 }
 /* A long quiet start or end: a song that opens or closes with a second or more of near silence starts where its sound does, and is over once its sound is, crossfade or not.

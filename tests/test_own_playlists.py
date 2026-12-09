@@ -222,6 +222,10 @@ class Describing(unittest.TestCase):
     def test_one_written_by_hand_in_the_file_is_tidied_like_any_other(self):
         self.assertEqual(own.well_formed({"a": dict(name="A", entries=[], description="x" * 900 + "\x00")})["a"]["description"], "x" * own.LONGEST_ABOUT)
 
+    def test_a_smart_playlists_rules_written_by_hand_in_the_file_are_tidied_too(self):
+        kept = own.well_formed({"a": dict(name="A", entries=[], smart=dict(rules=dict(genre="Acid", plays="lots", nope="x"), sort="up", most=0)), "b": dict(name="B", entries=[], smart="all")})
+        self.assertEqual(kept, {"a": dict(name="A", entries=[], smart=dict(rules=dict(genre="Acid"), sort="artist:1")), "b": dict(name="B", entries=[])})
+
 
 class FromThePage(Base):
     def setUp(self):
@@ -800,6 +804,120 @@ class FromThePage(Base):
         meta = self.ask("GET", "/api/all")[1]["meta"]
         self.assertEqual([p["name"] for p in meta["my_playlists"]], ["Rave"])
         self.assertEqual([p["name"] for p in meta["own_playlists"]], ["Mine"])
+
+    # smart playlists: the app keeps their rules, and the page works out which songs fit them
+
+    def smart(self, name="Loud", **body):
+        return self.fine("smart", name=name, **body)["made"]["id"]
+
+    def test_a_smart_playlist_keeps_its_rules_and_no_songs(self):
+        made = self.smart(rules=dict(genre="Acid", plays="5"), sort="plays:-1", most=25)
+        self.assertEqual(self.lists(), [dict(id=made, name="Loud", ids=[], away=[], description="", smart=dict(rules=dict(genre="Acid", plays="5"), sort="plays:-1", most=25))])
+
+    def test_only_the_filters_the_page_has_are_kept_each_as_the_page_writes_it(self):
+        self.smart(rules=dict(genre="  Acid  ", decade="1990", year="1995", plays="lots", heard="-30", added="0", fav="maybe", area="library", trust="verified", spotify="no", playlist="Rave", q=5, x="y"))
+        self.assertEqual(self.the_list()["smart"]["rules"], dict(genre="Acid", decade="1990", heard="-30", trust="verified", spotify="no", playlist="Rave"))
+
+    def test_each_filter_the_page_has_can_be_a_rule(self):
+        rules = dict(q="acid", genre="Acid", album="Jack", artist="A", label="Mute", country="UK", playlist="Rave", area="all", decade="none", **{"from": "1990", "to": "1999"},
+                     trust="unknown", spotify="yes", fav="no", plays="never", heard="365", added="30")
+        self.smart(rules=rules)
+        self.assertEqual(self.the_list()["smart"]["rules"], rules)
+
+    def test_a_rule_isnt_endless(self):
+        self.smart(rules=dict(q="x" * 900))
+        self.assertEqual(len(self.the_list()["smart"]["rules"]["q"]), own.LONGEST_RULE)
+
+    def test_with_no_order_its_artist_a_to_z(self):
+        for n, sort in enumerate((None, "", "playlist:1", "plays", "plays:2", "nope:-1", 5)):
+            with self.subTest(sort):
+                self.smart(f"S{n}", sort=sort)
+        self.assertEqual({p["smart"]["sort"] for p in self.lists()}, {"artist:1"})
+
+    def test_most_is_a_number_of_songs_and_without_one_it_takes_every_song_that_fits(self):
+        for n, most in enumerate((None, 0, -3, 2.5, "10", True, own.MOST_SONGS + 1)):
+            with self.subTest(most):
+                self.smart(f"S{n}", most=most)
+        self.assertFalse(any("most" in p["smart"] for p in self.lists()))
+        self.smart("Top", most=own.MOST_SONGS)
+        self.assertEqual(next(p for p in self.lists() if p["name"] == "Top")["smart"]["most"], own.MOST_SONGS)
+
+    def test_it_cant_be_called_favourites(self):  # that's where the hearts put songs
+        self.assertIn("hearts", self.problem("smart", name="favourites"))
+        self.assertEqual(self.lists(), [])
+        made = self.smart()
+        self.assertIn("hearts", self.problem("rename", list=made, name="Favourites"))
+        self.assertIn("hearts", self.problem("smart", list=made, name="FAVOURITES"))
+        self.assertEqual(self.the_list()["name"], "Loud")
+
+    def test_its_name_is_one_no_other_playlist_has(self):
+        self.make("Loud")
+        self.assertIn("already have", self.problem("smart", name="loud"))
+        self.assertIn("name", self.problem("smart", name="  "))
+        self.assertEqual(len(self.lists()), 1)
+
+    def test_songs_arent_put_in_taken_out_or_moved_by_hand(self):
+        made = self.smart()
+        for what in ("add", "remove", "move"):
+            with self.subTest(what):
+                self.assertIn("by its rules", self.problem(what, list=made, ids=self.ids(self.one)))
+        with open(self.saved, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)[made]["entries"], [])
+
+    def test_its_rules_can_look_in_a_playlist_of_yours_but_not_in_a_smart_one(self):
+        plain = self.make("Mine", self.one)
+        self.smart("From Mine", rules=dict(playlist=f"own:{plain}"))
+        other = self.smart()
+        self.assertIn("can't look in a smart playlist", self.problem("smart", name="Loop", rules=dict(playlist=f"own:{other}")))
+        self.assertIn("can't look in a smart playlist", self.problem("smart", list=other, rules=dict(playlist=f"own:{other}")))  # nor in itself
+        self.assertIn("isn't there any more", self.problem("smart", name="Gone", rules=dict(playlist="own:nothere")))
+        self.assertEqual([p["name"] for p in self.lists()], ["From Mine", "Loud", "Mine"])
+
+    def test_new_rules_for_one_you_have(self):
+        made = self.smart(rules=dict(genre="Acid"), most=10)
+        self.fine("smart", list=made, rules=dict(genre="Techno", fav="yes"), sort="added:-1")
+        self.assertEqual((self.the_list()["name"], self.the_list()["smart"]), ("Loud", dict(rules=dict(genre="Techno", fav="yes"), sort="added:-1")))
+        self.fine("smart", list=made, name="Louder", rules={})
+        self.assertEqual((self.the_list()["name"], self.the_list()["smart"]["rules"]), ("Louder", {}))
+        self.assertEqual(len(self.lists()), 1)
+
+    def test_only_a_smart_playlist_takes_rules(self):
+        self.make("Mine", self.one)
+        self.assertIn("isn't a smart playlist", self.problem("smart", list=self.the_list()["id"], rules=dict(genre="Acid")))
+        self.assertNotIn("smart", self.the_list())
+        self.assertIn("isn't there any more", self.problem("smart", list="gone", rules={}))
+
+    def test_renaming_describing_and_deleting_are_as_for_any_playlist(self):
+        made = self.smart(rules=dict(genre="Acid"))
+        self.fine("rename", list=made, name="Acid Only")
+        self.fine("describe", list=made, text="Squelch.")
+        self.assertEqual((self.the_list()["name"], self.the_list()["description"], self.the_list()["smart"]["rules"]), ("Acid Only", "Squelch.", dict(genre="Acid")))
+        self.fine("delete", list=made)
+        self.assertEqual(self.lists(), [])
+
+    def test_its_still_there_after_a_restart(self):
+        made = self.smart(rules=dict(genre="Acid", heard="-90"), sort="year:1", most=50)
+        with open(self.saved, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)[made], dict(name="Loud", entries=[], smart=dict(rules=dict(genre="Acid", heard="-90"), sort="year:1", most=50)))
+        self.server.collection = webapp.Collection(webapp.app_paths())
+        self.assertEqual(self.the_list()["smart"], dict(rules=dict(genre="Acid", heard="-90"), sort="year:1", most=50))
+
+    def test_save_as_files_takes_a_smart_playlists_songs_from_the_page(self):
+        made = self.smart()
+        self.ask("POST", "/api/export/playlists", dict(folder=self.out, smart={made: self.ids(self.two, self.one)}))
+        self.assertEqual(os.listdir(self.out), ["Loud.m3u8"])
+        with open(os.path.join(self.out, "Loud.m3u8"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertLess(text.index("B - Two"), text.index("A - One"))  # in the order the page has them
+
+    def test_a_smart_playlist_with_no_songs_from_the_page_isnt_saved(self):
+        made = self.smart()
+        self.make("Mine", self.one)
+        for n, smart in enumerate((None, {}, "all", [made], {made: "x"}, {made: [self.one]}, {"other": self.ids(self.two)})):  # (a path is never a song: only songs the app knows go in)
+            with self.subTest(smart):
+                folder = os.path.join(self.out, str(n))
+                self.ask("POST", "/api/export/playlists", dict(folder=folder, smart=smart))
+                self.assertEqual(os.listdir(folder), ["Mine.m3u8"])
 
     # who can ask
 

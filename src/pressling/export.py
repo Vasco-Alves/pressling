@@ -93,8 +93,9 @@ def _save_playlist(path, text):
     return True
 
 
-def save_playlists(server, value):
-    """Every playlist the app can play, as M3U8 files in one folder. Paths go from that folder, so the playlists keep working when it moves along with the music."""
+def save_playlists(server, value, smart=None):
+    """Every playlist the app can play, as M3U8 files in one folder. Paths go from that folder, so the playlists keep working when it moves along with the music.
+    A smart playlist's songs are the ones the page sends for it (smart: {its id: song ids}): the page works them out from its rules."""
     checked = folders.check("playlists", value)
     if not checked["ok"]:
         return dict(error=checked["message"] or "Choose a folder first.")
@@ -102,7 +103,10 @@ def save_playlists(server, value):
     collection, folder = server.collection, checked["path"]
     with collection.lock:
         collection.refresh()
-        lists = [(p["name"], [collection.songs[i] for i in p["ids"]]) for p in [*own_playlists.listed(collection), *spotify.playable(collection.songs.values(), collection.saved_lists, collection.brought_links())] if p["ids"]]
+        sent = smart if isinstance(smart, dict) else {}
+        lists = [(p["name"], picked(collection, sent.get(p["id"])) if "smart" in p else [collection.songs[i] for i in p["ids"]])
+                 for p in [*own_playlists.listed(collection), *spotify.playable(collection.songs.values(), collection.saved_lists, collection.brought_links())]]
+        lists = [(name, members) for name, members in lists if members]
     if not lists:
         return dict(error="There are no playlists to save yet.")
     saved, left, taken = 0, [], set()
@@ -250,7 +254,7 @@ def handle(server, route, body):
     if route.endswith("/stop"):
         return stop(server)
     if route.endswith("/playlists"):
-        return save_playlists(server, body.get("folder"))
+        return save_playlists(server, body.get("folder"), body.get("smart"))
     songs = picked(server.collection, body.get("ids"))
     if not songs:
         return dict(error="There are no songs to export.")

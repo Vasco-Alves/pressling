@@ -21,12 +21,26 @@ LENGTH_GAP_S = 10  # copies of a song can differ by a few seconds. Past this it'
 MAX_LISTED = 200  # songs that weren't found, named on the page
 LONGEST_LINE = 2000  # no real path or name comes close
 READINGS = 5  # ways to read an "Artist - Title" with dashes in it. A file made of nothing but dashes mustn't keep the app busy for minutes
+FAVOURITES = "Favourites"  # the playlist the page's hearts put songs in
+
+# A smart playlist keeps rules, not songs: they're the Songs page's filters, and the page works out which songs they let through, so it changes as your library and plays do.
+# Here they're only checked and kept. Each rule as the page writes it (None: any text, such as a genre or a label, as the songs have it).
+SMART_RULES = {"q": None, "genre": None, "album": None, "artist": None, "label": None, "country": None, "playlist": None,
+               "area": re.compile(r"review|inbox|all"),  # where it looks: your library, unless it says otherwise
+               "decade": re.compile(r"none|\d{3}0"), "from": re.compile(r"\d{4}"), "to": re.compile(r"\d{4}"),
+               "trust": re.compile(r"verified|auto|source|unverified|unknown"), "spotify": re.compile(r"yes|no"), "fav": re.compile(r"yes|no"),
+               "plays": re.compile(r"never|[1-9]\d{0,4}"),  # never played, or at least that many times
+               "heard": re.compile(r"-?[1-9]\d{0,4}"),  # played in the last so many days, or (below nought) not for that long
+               "added": re.compile(r"[1-9]\d{0,4}")}  # added in the last so many days
+SMART_SORTS = ("artist", "added", "played", "plays", "year", "album", "genre", "secs", "kbps", "trust")  # the orders the Songs page can sort by
+LONGEST_RULE = 200  # no genre, label or search comes close
+MOST_SONGS = 10_000  # the most songs a smart playlist can be told to stop at
 
 
 def well_formed(saved):
     """What can be used from the saved file. None if there are things in it and not one is a playlist as the app writes them: that's some other file, or one from
     a later version, and saving over it would lose all of it. A playlist's description is kept only when there is one: one you never wrote leaves the file as it always was."""
-    kept = {k: dict(name=p["name"], entries=[dict(key=e["key"], name=e["name"], file=e.get("file", "")) for e in p["entries"] if isinstance(e, dict) and isinstance(e.get("key"), str) and isinstance(e.get("name"), str)], **_described(p))
+    kept = {k: dict(name=p["name"], entries=[dict(key=e["key"], name=e["name"], file=e.get("file", "")) for e in p["entries"] if isinstance(e, dict) and isinstance(e.get("key"), str) and isinstance(e.get("name"), str)], **_described(p), **_smart_of(p))
             for k, p in saved.items() if isinstance(p, dict) and isinstance(p.get("name"), str) and p["name"].strip() and isinstance(p.get("entries"), list)}
     return kept if kept or not saved else None
 
@@ -56,8 +70,11 @@ def listed(collection):
     index, out = _by_name(collection.songs.values(), collection), []
     for list_id, p in collection.own.items():
         found = [(e, _song_of(e, index)) for e in p["entries"]]
-        out.append(dict(id=list_id, name=p["name"], ids=list(dict.fromkeys(s["id"] for _, s in found if s)), away=[e["name"] for e, s in found if not s], description=p.get("description", "")))
+        out.append(dict(id=list_id, name=p["name"], ids=list(dict.fromkeys(s["id"] for _, s in found if s)), away=[e["name"] for e, s in found if not s], description=p.get("description", ""), **({"smart": p["smart"]} if "smart" in p else {})))
     return sorted(out, key=lambda p: p["name"].casefold())
+
+
+OWN = "own:"  # how the page names one of your playlists in a rule, beside Spotify's, which go by their names
 
 
 def _entry(song):
@@ -127,6 +144,30 @@ def _described(p):
     return dict(description=about) if about else {}
 
 
+def rules(raw):
+    """A smart playlist's rules as they're kept: the Songs page's filters only, each written as the page writes it. Anything else is left out."""
+    out = {}
+    for key, shape in SMART_RULES.items():
+        value = raw.get(key) if isinstance(raw, dict) else None
+        value = value.strip()[:LONGEST_RULE] if isinstance(value, str) else ""
+        if value and (shape is None or shape.fullmatch(value)):
+            out[key] = value
+    return out
+
+
+def _smart(raw):
+    """What a smart playlist keeps: its rules, the order its songs go in, and (if you said) how many it stops at."""
+    key, _, way = raw.get("sort").partition(":") if isinstance(raw.get("sort"), str) else ("", "", "")
+    most = raw.get("most")
+    return dict(rules=rules(raw.get("rules")), sort=f"{key}:{way}" if key in SMART_SORTS and way in ("1", "-1") else "artist:1",
+                **({"most": most} if isinstance(most, int) and not isinstance(most, bool) and 0 < most <= MOST_SONGS else {}))
+
+
+def _smart_of(p):
+    """A saved playlist's rules, as they go back in: nothing at all for a playlist of songs."""
+    return dict(smart=_smart(p["smart"])) if isinstance(p.get("smart"), dict) else {}
+
+
 def _new_id(draft):
     while True:
         made = secrets.token_hex(4)
@@ -134,10 +175,12 @@ def _new_id(draft):
             return made
 
 
-def _name_problem(name, draft, but=None):
+def _name_problem(name, draft, but=None, smart=False):
     if not name:
         return "Give the playlist a name first."
-    return f"You already have a playlist called {name}." if any(k != but and p["name"].casefold() == name.casefold() for k, p in draft.items()) else ""
+    if any(k != but and p["name"].casefold() == name.casefold() for k, p in draft.items()):
+        return f"You already have a playlist called {name}."
+    return f"{FAVOURITES} is where the hearts put songs. Give this one another name." if smart and name.casefold() == FAVOURITES.casefold() else ""
 
 
 def _free_name(name, draft):
@@ -296,8 +339,31 @@ def handle(collection, route, body):
         draft[target]["entries"] = rest[:at] + moving + rest[at:]
         return {}
 
+    def smart(draft):  # a new smart playlist, or new rules for one you have
+        made, looks_in = _smart(body), rules(body.get("rules")).get("playlist", "")
+        if looks_in.startswith(OWN):
+            other = draft.get(looks_in[len(OWN):])
+            if not other:
+                return dict(error="The playlist its rules look in isn't there any more.")
+            if "smart" in other:
+                return dict(error="A smart playlist can't look in a smart playlist. Pick one of your other playlists.")
+        if target:
+            if "smart" not in draft[target]:
+                return dict(error=f"{draft[target]['name']} isn't a smart playlist.")
+            problem = name and name != draft[target]["name"] and _name_problem(name, draft, but=target, smart=True)  # its name can change with its rules
+            if problem:
+                return dict(error=problem)
+            draft[target].update(name=name or draft[target]["name"], smart=made)
+            return {}
+        problem = _name_problem(name, draft, smart=True)
+        if problem:
+            return dict(error=problem)
+        made_id = _new_id(draft)
+        draft[made_id] = dict(name=name, entries=[], smart=made)
+        return dict(made=dict(id=made_id, name=name))
+
     def rename(draft):
-        problem = _name_problem(name, draft, but=target)
+        problem = _name_problem(name, draft, but=target, smart="smart" in draft[target])
         if problem:
             return dict(error=problem)
         draft[target]["name"] = name
@@ -318,9 +384,12 @@ def handle(collection, route, body):
         return {}
 
     def checked(draft):
-        if what != "new" and target not in draft:
-            return dict(error="That playlist isn't there any more. Read the library again.")
-        return dict(new=new, add=add, remove=remove, move=move, rename=rename, describe=describe, delete=delete)[what](draft)
+        if what != "new" and (target or what != "smart"):
+            if target not in draft:
+                return dict(error="That playlist isn't there any more. Read the library again.")
+            if what in ("add", "remove", "move") and "smart" in draft[target]:
+                return dict(error=f"Songs come and go from {draft[target]['name']} by its rules. Change those on its page.")
+        return dict(new=new, add=add, remove=remove, move=move, rename=rename, describe=describe, delete=delete, smart=smart)[what](draft)
 
     with collection.lock:
         songs, index = picked(collection, body.get("ids")), _by_name(collection.songs.values(), collection)

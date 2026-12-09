@@ -6,8 +6,10 @@ Each song is fetched the way you chose in Settings, under Better copies, and sav
 adds the artist), where Curate looks it up like any download: nothing goes into your library until it's checked.
 
 What's been fetched is remembered by the song its link points at, so pasting a link again doesn't fetch it again, and neither does the link of a song brought
-from Spotify from that very upload. One link at a time; Stop (or closing the app) finishes the one in hand.
+from Spotify from that very upload, or of a song your library has from it (the log says what each song was downloaded from). One link at a time; Stop (or
+closing the app) finishes the one in hand.
 """
+import csv
 import datetime
 import glob
 import hashlib
@@ -35,7 +37,8 @@ SOUNDCLOUD_PAGES = {"tracks", "albums", "sets", "likes", "reposts", "popular-tra
 TOPIC = " - Topic"  # YouTube's channel for an artist's official uploads: "Rexanthony - Topic"
 PLAYLIST = "That's a whole playlist. Paste its songs' own links: one song per link."
 SAID = {"got": "In your downloads, for Curate to look up", "fetched": "Fetched before, on {at}, as {name}", "brought": "Brought from Spotify before, as {name}",
-        "there": "In your downloads already, as {name}"}
+        "there": "In your downloads already, as {name}", "library": "In your library already, as {name}"}
+DOWNLOADED = re.compile(r"downloaded from\s+(https?://[^\s;]+)", re.I)  # how the log notes the link a song in your library was downloaded from (tagwriter)
 
 
 class NotASong(ValueError):
@@ -181,11 +184,45 @@ def _brought(paths):
     return out
 
 
-def _before(key, record, brought, again):
+def _in_library(paths):
+    """The songs in your library that the log says were downloaded from a link: {song key: the song's name}. Songs written before Get songs fetched any
+    are among them. Each is followed through the log to where it is now: a genre changed moves it, a better copy can write it again. One no longer in your
+    library (set aside, or taken out as not right) doesn't count."""
+    try:
+        with open(paths.get("log") or "", encoding="utf-8-sig", errors="replace", newline="") as f:
+            rows = list(csv.DictReader(f, restval=""))
+    except (OSError, ValueError, csv.Error):  # no log yet, or open in Excel right now: then only what was fetched is known
+        return {}
+    made, shown, came, library = {}, {}, {}, webapp.norm(paths.get("library") or "")
+    for r in rows:
+        status = r.get("status") or ""
+        if not (r.get("src") and r.get("dest") and (status == "ok" or status.startswith("check"))):  # (a row that didn't write the song says nothing of it)
+            continue
+        src, dest = webapp.norm(r["src"]), webapp.norm(r["dest"])
+        made[src], shown[dest] = dest, r["dest"]
+        for link in DOWNLOADED.findall(r.get("notes") or ""):
+            try:
+                came[one_song(link)[1]] = src  # followed from the download, as the latest copy written from it can have another name
+            except NotASong:
+                pass
+    out = {}
+    for key, path in came.items():
+        seen = {path}
+        while made.get(path, path) not in seen:  # written again since, under another name or in another folder
+            path = made[path]
+            seen.add(path)
+        if paths.get("library") and path.startswith(library + os.sep) and os.path.isfile(shown.get(path, path)):
+            out[key] = os.path.splitext(os.path.basename(shown.get(path, path)))[0]
+    return out
+
+
+def _before(key, record, brought, library, again):
     """How the song was had before, in words, or "" if it's to be fetched."""
     seen = record.get(key) or {}
     if again:
         return ""
+    if key in library:
+        return SAID["library"].format(name=library[key] or "it")
     if seen.get("state") == "fetched":
         return SAID["fetched"].format(at=seen.get("at") or "an earlier day", name=seen.get("name") or "it")
     if key in brought:
@@ -250,14 +287,14 @@ def get(paths, todo, how, command, stopping=None, progress=None, fetch=None, loo
         raise bring.Stop("The list of links fetched before couldn't be opened just now, so nothing was fetched. Try again in a moment.")
     if not folder:
         raise bring.Stop("Your downloads folder isn't there, so nothing was fetched. Check it in Settings.")
-    brought, out, fails = _brought(paths), dict(each=[], stopped=False, said=""), 0
+    brought, library, out, fails = _brought(paths), _in_library(paths), dict(each=[], stopped=False, said=""), 0
     for n, (link, key) in enumerate(todo):
         if stopping.is_set():
             out["stopped"] = True
             break
-        had = _before(key, record, brought, again)
+        had = _before(key, record, brought, library, again)
         if had:
-            out["each"].append(dict(link=link, name=(record.get(key) or {}).get("name") or brought.get(key, ""), state="had", said=had))
+            out["each"].append(dict(link=link, name=library.get(key) or (record.get(key) or {}).get("name") or brought.get(key, ""), state="had", said=had))
             continue
         progress(done=n, total=len(todo), name=link)
         title, channel = look(link, key)
@@ -421,9 +458,9 @@ def main(links, from_file=None, again=False, dry_run=False):
     paths = webapp.app_paths()
     how, command = swap.setting()
     if dry_run:
-        record, brought = read_record(paths) or {}, _brought(paths)
+        record, brought, library = read_record(paths) or {}, _brought(paths), _in_library(paths)
         for link, key in todo:
-            had = _before(key, record, brought, again)
+            had = _before(key, record, brought, library, again)
             title, channel = ("", "") if had else about(link, key)
             print(f"  {link}: {had or (f'would be saved as {name_for(title, channel, key=key)}' if title else 'would be saved under the name your downloader gives it')}")
         return 0

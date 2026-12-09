@@ -147,6 +147,56 @@ class Getting(Base):
         result = self.get("https://music.youtube.com/watch?v=abcdefghij0")
         self.assertEqual((result["each"][0]["said"], self.fetched), ("Brought from Spotify before, as Kai Tracid - Life Is Too Short", []))
 
+    # a song your library has from that very link, written before Get songs fetched any: the log says what each song was downloaded from
+
+    def test_a_song_your_library_has_from_that_very_link_isnt_fetched_again(self):
+        self.song("Nightcore", "DJ THT & Scarlet - Live 2 Dance (Nightcore Mix)", notes=f"matched automatically; downloaded from {SONG_A}")
+        result = self.get("https://youtu.be/abcdefghij0?list=RDGMEMabcdefghij0")  # as YouTube's share button gives it, from a Mix
+        self.assertEqual((self.states(result), self.fetched), ([("DJ THT & Scarlet - Live 2 Dance (Nightcore Mix)", "had")], []))
+        self.assertEqual(result["each"][0]["said"], "In your library already, as DJ THT & Scarlet - Live 2 Dance (Nightcore Mix)")
+        self.assertEqual(links.said(result), "Nothing new was fetched. You had 1 already.")
+        self.assertEqual(self.states(self.get(SONG_A, again=True)), [("Kai Tracid - Life Is Too Short", "got")], "unless you ask for it again")
+
+    def test_one_moved_to_another_genre_since_is_had_where_it_is_now(self):  # a genre changed keeps the download it was written from as the row's source
+        old = self.song("Techno", "A - One", notes=f"downloaded from {SONG_A}")
+        moved = os.path.join(self.lib, "Acid", "A - One.mp3")
+        os.makedirs(os.path.dirname(moved))
+        os.replace(old, moved)
+        self.rows.append(dict(self.rows[-1], date="2026-12-01T10:00:00", dest=moved, genre="Acid", notes=f"downloaded from {SONG_A}; genre chosen by you (was Techno)"))
+        self.save_log()
+        self.assertEqual(links._in_library(self.paths), {"youtube:abcdefghij0": "A - One"})
+
+    def test_one_written_again_under_another_name_is_had_by_that_name(self):
+        old = self.song("Techno", "A - One (Remastered)", notes=f"downloaded from {SONG_A}")
+        new = write_mp3(os.path.join(self.lib, "Techno", "A - One.mp3"), frames=40, title="One", artist="A", album="", genre="Techno")
+        os.remove(old)
+        self.rows.append(dict(self.rows[-1], date="2026-12-01T10:00:00", dest=new, title="One", notes="written again as the record lists it"))
+        self.save_log()
+        self.assertEqual(links._in_library(self.paths), {"youtube:abcdefghij0": "A - One"})
+
+    def test_one_taken_out_of_your_library_since_is_fetched(self):
+        path = self.song("Techno", "A - One", notes=f"downloaded from {SONG_A}")
+        aside = os.path.join(self.app, "Set aside", "A - One.mp3")
+        os.makedirs(os.path.dirname(aside))
+        os.replace(path, aside)
+        self.rows.append(dict(self.rows[-1], date="2026-12-01T10:00:00", status="removed: not right (set aside in Set aside)", dest=aside))
+        self.save_log()
+        self.assertEqual(self.states(self.get(SONG_A)), [("Kai Tracid - Life Is Too Short", "got")])
+
+    def test_only_a_copy_in_your_library_counts(self):
+        elsewhere = write_mp3(os.path.join(self.review, "A - One.mp3"), frames=40, title="One", artist="A", album="", genre="Techno")
+        self.song("Techno", "B - Two", notes=f"downloaded from {SONG_B}")
+        self.rows.append(dict(self.rows[-1], src="C:/old/A - One.mp3", dest=elsewhere, notes=f"downloaded from {SONG_A}"))
+        self.save_log()
+        self.assertEqual(links._in_library(self.paths), {"youtube:klmnopqrst1": "B - Two"})
+
+    def test_what_the_log_says_is_read_with_care(self):
+        self.song("Techno", "A - One", notes="downloaded from https://www.youtube.com/@SomeChannel; downloaded from not a link")
+        self.song("Techno", "B - Two", notes=f"downloaded from https://soundcloud.com/someone/a-song?si=x; genre toss-up: Techno / Acid")
+        self.assertEqual(links._in_library(self.paths), {"soundcloud:someone/a-song": "B - Two"})
+        self.assertEqual(links._in_library(dict(self.paths, log=os.path.join(self.root, "nowhere.csv"))), {}, "with no log, only what was fetched is known")
+        self.assertEqual(links._in_library(dict(self.paths, library="")), {})
+
     def test_a_link_that_brings_back_several_songs_leaves_none(self):
         def a_playlist(url, folder, how, command, stopping=None):
             for n in range(3):
@@ -511,6 +561,14 @@ class TheCommand(Base):
         self.assertIn("left out: https://www.youtube.com/@SomeArtist: That's a channel, not a song.", said)
         self.assertIn("https://www.youtube.com/watch?v=Xy12Ab34Cd5: would be saved as Rexanthony - Polaris Dream", said)
         self.assertEqual(os.listdir(self.inbox), [])
+
+    def test_a_dry_run_says_which_songs_your_library_has(self):
+        self.song("Nightcore", "B - Two", notes=f"downloaded from {SONG_B}")
+        with mock.patch.object(links, "about", return_value=("Two", "B - Topic")) as about:
+            code, said = self.run_cli(SONG_B, "--dry-run")
+        self.assertEqual(code, 0, said)
+        self.assertIn(f"{SONG_B}: In your library already, as B - Two", said)
+        about.assert_not_called()
 
     def test_getting_them_from_a_file_of_links(self):
         script = os.path.join(self.root, "downloader.py")

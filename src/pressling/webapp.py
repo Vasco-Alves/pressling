@@ -1355,7 +1355,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return None
         route = self._route()
         if route not in ("/api/better/swap", "/api/settings/better", "/api/decision", "/api/played", "/api/verified", "/api/settings", "/api/settings/compare", "/api/settings/sound", "/api/settings/extras", "/api/settings/check", "/api/settings/pick", "/api/spotify/check", "/api/spotify/move", "/api/spotify/stream", "/api/spotify/add", "/api/spotify/send", "/api/curate", "/api/curate/stop", "/api/export/list", "/api/export/copy", "/api/export/stop", "/api/export/playlists",
-                         "/api/playlists/new", "/api/playlists/add", "/api/playlists/remove", "/api/playlists/move", "/api/playlists/rename", "/api/playlists/delete", "/api/playlists/import", "/api/playlists/describe",
+                         "/api/playlists/new", "/api/playlists/add", "/api/playlists/remove", "/api/playlists/move", "/api/playlists/rename", "/api/playlists/delete", "/api/playlists/import", "/api/playlists/describe", "/api/playlists/smart",
                          "/api/bring/list", "/api/bring/start", "/api/bring/stop", "/api/links/start", "/api/links/stop", "/api/artist/links"):
             return self._reply(404, b"Not found")
         self._when_ready()
@@ -1471,7 +1471,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if route.endswith("/add"):
                     return self._json(spotify.run_add(self.server, body.get("id"), list(dict.fromkeys(names))))
                 if route.endswith("send"):
-                    return self._json(spotify.run_send(self.server, body.get("list")))
+                    return self._json(spotify.run_send(self.server, body.get("list"), body.get("ids")))
                 return self._json(spotify.run(self.server) if route.endswith("check") else spotify.run_gather(self.server))
             finally:
                 self.server.spotify_lock.release()
