@@ -223,7 +223,13 @@ input::placeholder { color: var(--ink-3); }
 .artist-link:focus-visible { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; } /* an artist's name keeps its look until the keyboard (or the mouse, below) is on it: then a quiet underline */
 @media (hover: hover) { .artist-link:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; } } /* (only with a mouse: on a touch screen a tapped name would stay underlined) */
 body.fx-full .artist-link { cursor: inherit; text-decoration: none; } /* in Full view the names are only words, as before */
-@media (hover: none) { .t-cell .t-sub { margin-right: 94px; } .t-cell:has(.row-out) .t-sub { margin-right: 126px; } } /* a touch screen shows a row's heart and queue buttons all the time: the names end before them (with ...), so a tap on a name never lands on a button, nor on a cut-off name hidden beside them */
+@media (hover: none) { .t-cell .t-main { max-width: calc(100% - 94px); } .t-cell .t-sub { margin-right: 94px; } .t-cell:has(.row-out) .t-main { max-width: calc(100% - 126px); } .t-cell:has(.row-out) .t-sub { margin-right: 126px; } } /* a touch screen shows a row's heart and queue buttons all the time: the names end before them (with ...), so a tap on a name never lands on a button, nor on a cut-off name hidden beside them */
+@media (hover: hover) { /* with a mouse they show on the row it's over (or the button the keyboard is on): that row's names end before them too, instead of running under them */
+  tr:hover .t-cell .t-main, .t-cell:has(.row-add:focus-visible) .t-main { max-width: calc(100% - 94px); }
+  tr:hover .t-cell .t-sub, .t-cell:has(.row-add:focus-visible) .t-sub { margin-right: 94px; }
+  tr:hover .t-cell:has(.row-out) .t-main, .t-cell:has(.row-out):has(.row-add:focus-visible) .t-main { max-width: calc(100% - 126px); }
+  tr:hover .t-cell:has(.row-out) .t-sub, .t-cell:has(.row-out):has(.row-add:focus-visible) .t-sub { margin-right: 126px; }
+}
 .shelf-head:has(.all-songs) { flex-wrap: wrap; } /* an artist's head: where the column is too narrow beside the picture (a tall screen with the panel open), the name and the rest go under it */
 .shelf-head:has(.all-songs) .shelf-info { min-width: min(260px, 100%); align-self: stretch; } /* (a width, never a height: on a phone the head is one column, where a flex-basis of 260px would be a height and leave an empty band under its buttons) */
 
@@ -251,6 +257,12 @@ td.num, th.num { text-align: right; }
 .strip { display: flex; gap: 14px; overflow-x: auto; margin-top: -6px; padding: 6px 30px 10px 2px; scrollbar-width: thin; } /* the padding is room for a cover to lift on hover, and for the last record to slide out */
 .strip .tile { flex: 0 0 148px; }
 .see-all { margin-left: 10px; font-weight: 400; letter-spacing: 0; }
+.history-day .section { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; } /* History: a day's plays under its name, with how many and how long */
+.day-sum { color: var(--ink-3); font-size: 13px; font-weight: 400; letter-spacing: 0; }
+.history-day .row .when { width: 40px; }
+.row.gone { opacity: .5; } /* a song that has left the library since: its name, and no more */
+.history-note { margin: 26px 0 -14px; }
+.history-more { margin-top: 18px; }
 .sentinel { height: 1px; }
 
 /* ---------- to check ---------- */
@@ -523,6 +535,13 @@ kbd { padding: 1px 5px; border-radius: var(--r-xs); background: var(--surface-3)
 .modal::backdrop { background: rgba(0, 0, 0, .55); }
 .modal-in { display: flex; flex-direction: column; flex: 1; gap: 10px; min-width: 0; min-height: 0; padding: 16px 18px; overflow-wrap: anywhere; }
 .modal-in > input[type="text"] { width: 100%; }
+.modal:has(.keys-sheet) { width: min(540px, calc(100vw - 32px)); max-height: min(680px, calc(100dvh - 48px)); } /* ? : every key, in groups */
+.keys-sheet { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -6px; padding: 0 6px 4px; }
+.keys-sheet h3 { margin: 12px 0 6px; font-size: 13px; font-weight: 600; color: var(--ink-3); }
+.keys-sheet h3:first-child { margin-top: 0; }
+.keys-list { display: grid; grid-template-columns: minmax(124px, max-content) minmax(0, 1fr); gap: 6px 14px; margin: 0; align-items: baseline; }
+.keys-list dt { color: var(--ink-3); font-size: 12px; white-space: nowrap; }
+.keys-list dd { margin: 0; color: var(--ink-2); }
 .modal-list { display: flex; flex-direction: column; flex: 1 1 auto; gap: 1px; min-height: 0; margin: 0 -8px; overflow-y: auto; }
 .modal-row { display: flex; flex: none; align-items: center; gap: 10px; padding: 7px 8px; border-radius: var(--r-sm); text-align: left; }
 .modal-row:hover:not(:disabled) { background: var(--surface-2); }
@@ -614,6 +633,15 @@ body:not(.drawer-open) .drawer { display: none; }
 .how-sure .fact-link { display: inline-flex; align-items: center; gap: 4px; }
 .queue-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .queue-head .linkish { font-size: 12px; }
+details.earlier { margin-top: 14px; } /* the queues you moved on from, under the one on now */
+details.earlier .tracks { max-height: 232px; margin-top: 6px; }
+.earlier-q .track-go { flex-direction: column; align-items: flex-start; gap: 1px; }
+.earlier-q .q-name, .earlier-q .q-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.earlier-q .q-name { color: var(--ink); font-weight: 500; }
+.earlier-q .q-sub { color: var(--ink-3); font-size: 12px; }
+.panel-empty details.earlier { align-self: stretch; margin-top: 22px; text-align: left; } /* on an empty deck it's the way back in: open, under the turntable */
+.now-nothing details.earlier { width: min(420px, 100%); text-align: left; }
+.now-queue details.earlier { flex: none; margin: 0 0 12px; } /* on Now Playing, above the queue: the list under it fills the rest of the side */
 .t-cell { position: relative; }
 .row-add { position: absolute; top: 50%; right: 6px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; transform: translateY(-50%); color: var(--ink); background: var(--surface-3); opacity: 0; }
 tr:hover .row-add, .row-add:focus-visible { opacity: 1; }

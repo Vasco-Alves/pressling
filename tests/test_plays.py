@@ -47,7 +47,9 @@ class Names(unittest.TestCase):
         self.assertEqual(webapp.log_name(dict(artist="Á", title="SONG")), webapp.log_name(dict(artist="a", title="song")))
 
 
-class FromThePlayer(Base):
+class Player(Base):
+    """The app running on a library of two songs, as the page talks to it."""
+
     def setUp(self):
         super().setUp()
         self.one = self.song("Acid", "A - One", notes="")
@@ -77,6 +79,8 @@ class FromThePlayer(Base):
     def play(self, path):
         return self.ask("POST", "/api/played", dict(id=self.song_at(path)["id"]))
 
+
+class FromThePlayer(Player):
     def test_each_play_adds_one(self):
         self.assertEqual(self.play(self.one)[0], 200)
         status, answer = self.play(self.one)
@@ -173,6 +177,103 @@ class FromThePlayer(Base):
         self.server.collection = None
         status, answer = self.ask("POST", "/api/played", dict(id="x"))
         self.assertEqual((status, answer["error"]), (400, "choose your folders first"))
+
+
+class History(Player):
+    """When each play was: kept in plays.json since 0.1.47, and listed newest first for the History page."""
+
+    def counts_are(self, **entries):  # by the song's file name (without .mp3) under its play key
+        with open(self.counts, "w", encoding="utf-8") as f:
+            json.dump({webapp.play_key(self.song_at(getattr(self, name))): v for name, v in entries.items()}, f)
+
+    def entry(self):
+        with open(self.counts, encoding="utf-8") as f:
+            return next(iter(json.load(f).values()))
+
+    def history(self, query=""):
+        status, answer = self.ask("GET", f"/api/history{query}")
+        self.assertEqual(status, 200, answer)
+        return answer
+
+    def test_a_play_keeps_its_time(self):
+        self.play(self.one)
+        entry = self.entry()
+        self.assertEqual(entry["times"], [entry["last"]])
+        self.assertNotIn("earlier", entry)
+
+    def test_the_next_play_keeps_what_was_known_from_before(self):
+        self.counts_are(one=dict(song="A - One", plays=5, first="2026-01-01T10:00:00", last="2026-02-01T10:00:00"))
+        self.play(self.one)
+        entry = self.entry()
+        self.assertEqual((entry["plays"], entry["first"], entry["earlier"]), (6, "2026-01-01T10:00:00", ["2026-01-01T10:00:00", "2026-02-01T10:00:00"]))
+        self.assertEqual(entry["times"], [entry["last"]])
+        self.assertGreater(entry["last"], "2026-02-01T10:00:00")
+
+    def test_a_song_not_played_since_is_saved_as_it_was(self):
+        self.counts_are(two=dict(song="B - Two", plays=2, first="2026-01-01T10:00:00", last="2026-02-01T10:00:00"))
+        self.play(self.one)
+        with open(self.counts, encoding="utf-8") as f:
+            two = next(v for v in json.load(f).values() if v["song"] == "B - Two")
+        self.assertEqual(two, dict(song="B - Two", plays=2, first="2026-01-01T10:00:00", last="2026-02-01T10:00:00"))
+
+    def test_history_lists_each_play_newest_first(self):
+        self.counts_are(one=dict(song="A - One", plays=2, first="2026-03-01T10:00:00", last="2026-03-03T10:00:00", times=["2026-03-01T10:00:00", "2026-03-03T10:00:00"]),
+                        two=dict(song="B - Two", plays=1, first="2026-03-02T10:00:00", last="2026-03-02T10:00:00", times=["2026-03-02T10:00:00"]))
+        answer, one, two = self.history(), self.song_at(self.one)["id"], self.song_at(self.two)["id"]
+        self.assertEqual([(p["at"], p["id"]) for p in answer["plays"]], [("2026-03-03T10:00:00", one), ("2026-03-02T10:00:00", two), ("2026-03-01T10:00:00", one)])
+        self.assertEqual((answer["total"], answer["since"]), (3, "2026-03-01T10:00:00"))
+        self.assertEqual(answer["plays"][0]["song"], "A - One")
+
+    def test_before_the_times_were_kept_history_has_the_first_and_last(self):
+        self.counts_are(one=dict(song="A - One", plays=7, first="2026-01-01T10:00:00", last="2026-02-01T10:00:00"))
+        answer = self.history()
+        self.assertEqual(([p["at"] for p in answer["plays"]], answer["since"]), (["2026-02-01T10:00:00", "2026-01-01T10:00:00"], ""))
+
+    def test_the_plays_from_before_stay_in_history_after_the_next_one(self):
+        self.counts_are(one=dict(song="A - One", plays=5, first="2026-01-01T10:00:00", last="2026-02-01T10:00:00"))
+        self.play(self.one)
+        answer = self.history()
+        self.assertEqual([p["at"] for p in answer["plays"]][1:], ["2026-02-01T10:00:00", "2026-01-01T10:00:00"])
+        self.assertEqual(answer["since"], answer["plays"][0]["at"])
+
+    def test_a_song_thats_gone_keeps_its_name(self):
+        with open(self.counts, "w", encoding="utf-8") as f:
+            json.dump({webapp.name_key("Gone", "Song"): dict(song="Gone - Song", plays=1, first="2026-03-01T10:00:00", last="2026-03-01T10:00:00", times=["2026-03-01T10:00:00"])}, f)
+        self.assertEqual(self.history()["plays"], [dict(at="2026-03-01T10:00:00", id="", song="Gone - Song")])
+
+    def test_times_that_make_no_sense_are_left_out_and_the_count_stays(self):
+        self.counts_are(one=dict(song="A - One", plays=3, first="", last="2026-03-01T10:00:00", times=["yesterday", 5, None, "2026-03-01T10:00:00", "2026-13-99"], earlier="no"))
+        self.assertEqual([p["at"] for p in self.history()["plays"]], ["2026-03-01T10:00:00"])
+        self.assertEqual(self.song_at(self.one)["plays"], 3)
+        self.counts_are(one=dict(song="A - One", plays=3, last="2026-03-01T10:00:00", times="all of them"))
+        self.assertEqual(self.play(self.one)[1]["plays"], 4)
+
+    def test_most_is_how_many_come_back(self):
+        self.counts_are(one=dict(song="A - One", plays=3, first="2026-03-01T10:00:00", last="2026-03-03T10:00:00", times=["2026-03-01T10:00:00", "2026-03-02T10:00:00", "2026-03-03T10:00:00"]))
+        answer = self.history("?most=2")
+        self.assertEqual(([p["at"] for p in answer["plays"]], answer["total"]), (["2026-03-03T10:00:00", "2026-03-02T10:00:00"], 3))
+        self.assertEqual(len(self.history("?most=lots")["plays"]), 3)
+
+    def test_a_long_list_keeps_the_last_thousand(self):
+        times = [f"2025-01-01T{h:02}:{m:02}:{s:02}" for h in range(1) for m in range(20) for s in range(55)]  # 1100 plays
+        self.counts_are(one=dict(song="A - One", plays=1100, first=times[0], last=times[-1], times=times))
+        self.play(self.one)
+        entry = self.entry()
+        self.assertEqual((len(entry["times"]), entry["times"][-2]), (webapp.KEEP_TIMES, times[-1]))
+
+    def test_a_file_that_cant_be_read_says_so(self):
+        with open(self.counts, "w", encoding="utf-8") as f:
+            f.write("not json")
+        status, answer = self.ask("GET", "/api/history")
+        self.assertEqual(status, 503)
+        self.assertIn("plays.json", answer["error"])
+
+    def test_no_plays_no_history(self):
+        self.assertEqual(self.history(), dict(plays=[], total=0, since=""))
+
+    def test_before_there_are_folders_history_is_empty(self):
+        self.server.collection = None
+        self.assertEqual(self.history(), dict(plays=[], total=0, since=""))
 
 
 class WhenItArrived(Base):

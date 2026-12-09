@@ -58,6 +58,24 @@ class Renamed(Base):
         self.assertEqual(c.played(self.song(c, "Organic")["id"])["plays"], 4)
         self.assertEqual(self.kept(), {NEW: dict(self.kept()[NEW], plays=4, first="2026-11-01T10:00:00", song="Alexander Brandon - Organic")})
 
+    def test_the_times_of_its_plays_follow_it_too(self):
+        self.renamed_organic()
+        self.plays({OLD: dict(song="Unreal Tournament OST - Organic", plays=3, first="2026-11-01T10:00:00", last="2026-11-20T10:00:00", times=["2026-11-20T10:00:00"])})
+        c = self.collection()
+        c.played(self.song(c, "Organic")["id"])
+        kept = self.kept()[NEW]
+        self.assertEqual((len(kept["times"]), kept["times"][0], kept["earlier"]), (2, "2026-11-20T10:00:00", ["2026-11-01T10:00:00"]))
+        self.assertEqual([p["at"] for p in c.history()["plays"]][1:], ["2026-11-20T10:00:00", "2026-11-01T10:00:00"])
+
+    def test_plays_under_both_names_are_one_history(self):
+        self.renamed_organic()
+        self.plays({OLD: dict(song="Unreal Tournament OST - Organic", plays=2, first="2026-11-01T10:00:00", last="2026-11-02T10:00:00"),
+                    NEW: dict(song="Alexander Brandon - Organic", plays=1, first="2026-11-03T10:00:00", last="2026-11-03T10:00:00", times=["2026-11-03T10:00:00"])})
+        c = self.collection()
+        organic, heard = self.song(c, "Organic")["id"], c.history()
+        self.assertEqual([(p["at"], p["id"]) for p in heard["plays"]], [("2026-11-03T10:00:00", organic), ("2026-11-02T10:00:00", organic), ("2026-11-01T10:00:00", organic)])
+        self.assertEqual((heard["since"], self.song(c, "Organic")["plays"]), ("2026-11-03T10:00:00", 3))
+
     def test_plays_of_a_download_count_for_the_song_curate_wrote_from_it(self):
         download = write_mp3(os.path.join(self.inbox, "The Martian - Star Dancer (Vinyl Rip).mp3"), artist="", title="", album="", genre="", year="", discogs="")
         written = self.library_song("Techno", "The Martian", "Star Dancer")

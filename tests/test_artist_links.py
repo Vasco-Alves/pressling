@@ -181,15 +181,25 @@ class ThePlaces(unittest.TestCase):
             self.assertTrue(":hover" in where or ":focus-visible" in where or "fx-full" in where, where)
             self.assertNotIn("color", what.replace("text-decoration-color", ""), "no color of its own: it keeps the look of the words around it")
 
-    def test_on_a_touch_screen_a_rows_words_end_before_its_buttons(self):
+    def test_a_rows_words_end_before_its_buttons(self):  # on a touch screen, where they always show, and with a mouse on the row they show on
         size = int(re.search(r"^\.row-add \{[^}]*\bwidth: (\d+)px", self.css, re.M).group(1))
         heart = int(re.search(r"^\.row-heart \{ right: (\d+)px; \}", self.css, re.M).group(1))
         heart_in_a_playlist = int(re.search(r"^\.row-out \+ \.row-list \+ \.row-add \+ \.row-heart \{ right: (\d+)px; \}", self.css, re.M).group(1))
         cell = int(re.search(r"^\.table td \{ padding: \d+px (\d+)px;", self.css, re.M).group(1))  # the room between a row's words and its edge already
-        room = re.search(r"@media \(hover: none\) \{ \.t-cell \.t-sub \{ margin-right: (\d+)px; \} \.t-cell:has\(\.row-out\) \.t-sub \{ margin-right: (\d+)px; \} \}", self.css)
-        self.assertTrue(room)
-        self.assertGreaterEqual(int(room.group(1)) + cell, heart + size, "the heart is the furthest button from the edge")
-        self.assertGreaterEqual(int(room.group(2)) + cell, heart_in_a_playlist + size, "in a playlist too")
+        touch = re.search(r"@media \(hover: none\) \{ \.t-cell \.t-main \{ max-width: calc\(100% - (\d+)px\); \} \.t-cell \.t-sub \{ margin-right: (\d+)px; \} "
+                          r"\.t-cell:has\(\.row-out\) \.t-main \{ max-width: calc\(100% - (\d+)px\); \} \.t-cell:has\(\.row-out\) \.t-sub \{ margin-right: (\d+)px; \} \}", self.css)
+        self.assertTrue(touch)
+        mouse = re.search(r"@media \(hover: hover\) \{[^\n]*\n"
+                          r"  tr:hover \.t-cell \.t-main, \.t-cell:has\(\.row-add:focus-visible\) \.t-main \{ max-width: calc\(100% - (\d+)px\); \}\r?\n"
+                          r"  tr:hover \.t-cell \.t-sub, \.t-cell:has\(\.row-add:focus-visible\) \.t-sub \{ margin-right: (\d+)px; \}\r?\n"
+                          r"  tr:hover \.t-cell:has\(\.row-out\) \.t-main, \.t-cell:has\(\.row-out\):has\(\.row-add:focus-visible\) \.t-main \{ max-width: calc\(100% - (\d+)px\); \}\r?\n"
+                          r"  tr:hover \.t-cell:has\(\.row-out\) \.t-sub, \.t-cell:has\(\.row-out\):has\(\.row-add:focus-visible\) \.t-sub \{ margin-right: (\d+)px; \}", self.css)
+        self.assertTrue(mouse)
+        for found in (touch, mouse):
+            title, words, title_in_a_playlist, words_in_a_playlist = map(int, found.groups())
+            self.assertEqual((title, title_in_a_playlist), (words, words_in_a_playlist), "the name and the artists end at the same place")
+            self.assertGreaterEqual(words + cell, heart + size, "the heart is the furthest button from the edge")
+            self.assertGreaterEqual(words_in_a_playlist + cell, heart_in_a_playlist + size, "in a playlist too")
 
     def test_an_artists_page_says_so_and_has_a_way_back(self):
         head = self.app[self.app.index("function artistHead("):]

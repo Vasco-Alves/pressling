@@ -465,7 +465,7 @@ class Collection:
             self.plays_broken = True
             return True
         counted = lambda v: isinstance(v, dict) and type(v.get("plays")) is int and 0 < v["plays"] < 1_000_000
-        self.plays, self.plays_sig, self.plays_broken = {k: v for k, v in loaded.items() if counted(v)}, sig, False
+        self.plays, self.plays_sig, self.plays_broken = {k: dict(v, times=play_times(v, "times"), earlier=play_times(v, "earlier")) for k, v in loaded.items() if counted(v)}, sig, False
         return True
 
     def _read_styles(self):
@@ -587,8 +587,13 @@ class Collection:
         for k, v in self.plays.items():
             name = self.current_key(k, library, known)
             was = now.get(name)
-            now[name] = dict(v) if not was else dict(was, plays=was["plays"] + v["plays"], first=min(filter(None, (was.get("first"), v.get("first"))), default=""),
-                                                      last=max(filter(None, (was.get("last"), v.get("last"))), default=""))
+            if not was:
+                now[name] = dict(v)
+                continue
+            times = sorted(was["times"] + v["times"])[-KEEP_TIMES:]
+            now[name] = dict(was, plays=was["plays"] + v["plays"], first=min(filter(None, (was.get("first"), v.get("first"))), default=""),
+                             last=max(filter(None, (was.get("last"), v.get("last"))), default=""), times=times,
+                             earlier=sorted((play_moments(was) | play_moments(v)) - set(times))[-KEEP_TIMES:])  # (the plays of both from before each one's time was kept)
         self.plays_now = now
         for sid, s in self.songs.items():
             heard = now.get(keys[sid])
@@ -1028,18 +1033,44 @@ class Collection:
             key, now = self.current_key(play_key(song), library, known), datetime.datetime.now().isoformat(timespec="seconds")
             was = self.plays_now.get(key) or {}
             named = next((s for s in self.songs.values() if s["area"] == "library" and play_key(s) == key), song)
-            entry = dict(song=f"{named['artist']} - {named['title']}".strip(" -") or named["file"], plays=was.get("plays", 0) + 1, first=was.get("first") or now, last=now)
+            entry = dict(song=f"{named['artist']} - {named['title']}".strip(" -") or named["file"], plays=was.get("plays", 0) + 1, first=was.get("first") or now, last=now,
+                         times=[*was.get("times", []), now][-KEEP_TIMES:],  # when each play was, newest last
+                         earlier=sorted(play_moments(was) - set(was.get("times", [])))[-KEEP_TIMES:])  # and what was known of the ones before that: their first and last
             kept = {k: v for k, v in self.plays.items() if k == key or self.current_key(k, library, known) != key}  # counts under its older names are folded into this one
             kept[key] = entry
             path = plays_path(self.paths)
+            written = {k: {f: x for f, x in v.items() if f not in ("times", "earlier") or x} for k, v in kept.items()}  # a song not played since times were kept is saved as it was
             try:
                 os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-                saving.write(path, lambda f: json.dump(kept, f, ensure_ascii=False, indent=1), encoding="utf-8", errors="replace")
+                saving.write(path, lambda f: json.dump(written, f, ensure_ascii=False, indent=1), encoding="utf-8", errors="replace")
             except OSError as ex:
                 return dict(error=f"Couldn't save that play: {ex}")
             self.plays = kept
             self._count_plays()
             return dict(plays=entry["plays"], played=now)
+
+    def history(self, most=500):
+        """Every play there's a time for, newest first: {plays: [{at, id, song}], total, since}. `id` is the song as the page knows it, "" once it's gone from here.
+        `since` is the oldest time in any song's list: before it only each song's first and last play are known (the time of each play is kept since 0.1.47)."""
+        with self.lock:
+            if not self._read_plays():
+                return dict(error="Your play counts couldn't be opened just now.")
+            if self.plays_broken:
+                return dict(error=f"Your play counts ({os.path.basename(plays_path(self.paths))}) can't be read. Ask your AI app to repair them.")
+            self._count_plays()
+            ids = {}
+            for sid, s in self.songs.items():  # (a song in your library before its download of the same name)
+                k = play_key(s)
+                if k not in ids or s["area"] == "library":
+                    ids[k] = sid
+            heard, since = [], ""
+            for key, v in self.plays_now.items():
+                times = v["times"]
+                since = min(filter(None, (since, times[0] if times else "")), default="")
+                moments = play_moments(v)
+                heard += [(at, ids.get(key, ""), str(v.get("song") or "")) for at in moments]
+            heard.sort(reverse=True)
+            return dict(plays=[dict(at=at, id=sid, song=name) for at, sid, name in heard[:max(1, min(most, 20000))]], total=len(heard), since=since)
 
     def _measured(self, song_id, word, kept, read, path_of, measure):
         """Something measured from a song's audio: from the file it's kept in, or measured now and added to it. Returns {word: value}, with None if it can't be told, or {error}."""
@@ -1226,6 +1257,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             snap["meta"]["downloads"] = os.path.basename(os.path.normpath(folder)) if folder else ""
             return self._json(snap)
         collection = self.server.collection
+        if route == "/api/history":
+            asked = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("most") or ["500"]
+            most = int(asked[0]) if asked[0].isdigit() else 500
+            answer = collection.history(most) if collection else dict(plays=[], total=0, since="")
+            return self._json(answer, 503 if answer.get("error") else 200)
         if route == "/api/export":
             from . import export
             return self._json(export.status(self.server))
@@ -1517,6 +1553,22 @@ def record_of(link):
 
 def plays_path(paths):
     return os.path.join(os.path.dirname(paths["decisions"]), "plays.json")
+
+
+KEEP_TIMES = 1000  # the times of a song's last thousand plays: more than any history needs, and the file stays small
+PLAYED_AT = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")  # as the app writes them: local time, to the second
+
+
+def play_times(entry, field="times"):
+    """A list of times a song played, oldest first, as plays.json keeps them: `times`, one for each play since 0.1.47, or `earlier`, what was known
+    of the plays before: their first and last. Anything that isn't such a time is left out."""
+    times = entry.get(field)
+    return sorted({t for t in times if isinstance(t, str) and PLAYED_AT.fullmatch(t)})[-KEEP_TIMES:] if isinstance(times, list) else []
+
+
+def play_moments(entry):
+    """Every time a song is known to have played."""
+    return {*play_times(entry), *play_times(entry, "earlier"), *(t for t in (entry.get("first"), entry.get("last")) if isinstance(t, str) and PLAYED_AT.fullmatch(t))}
 
 
 def waves_path(paths):

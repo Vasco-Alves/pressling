@@ -473,6 +473,8 @@ function pageHome() {
 
   const newest = lib.filter((s) => s.added).sort((a, b) => b.added.localeCompare(a.added) || fold(songName(a)).localeCompare(fold(songName(b)))).slice(0, 20);
   if (newest.length) page.append(el("h2", { class: "section" }, "Recently added", seeAll("added")), el("div", { class: "strip" }, newest.map((s, i) => songTile(s, () => playQueue(newest.map((x) => x.id), i, "Recently added")))));
+  const lately = lib.filter((s) => s.played).sort((a, b) => b.played.localeCompare(a.played)).slice(0, 20); // each song once, by when you last heard it
+  if (lately.length) page.append(el("h2", { class: "section" }, "Recently played", el("a", { class: "linkish see-all", href: "#/history" }, "History")), el("div", { class: "strip" }, lately.map((s, i) => songTile(s, () => playQueue(lately.map((x) => x.id), i, "Recently played")))));
 
   page.append(el("h2", { class: "section" }, "What stands out"), factsBox(factCards(lib, st)), el("h2", { class: "section" }, "What you play"));
   const top = lib.filter((s) => s.plays).sort((a, b) => b.plays - a.plays || b.played.localeCompare(a.played));
@@ -501,6 +503,59 @@ function pageHome() {
   if (st.labels.length) cols.append(panel("Top labels", st.labels.slice(0, 8), "label"), panel("Where the records were pressed", st.countries.slice(0, 8), "country"));
   page.append(el("h2", { class: "section" }, "What's in it"), cols);
   view.replaceChildren(page);
+}
+
+/* ---------- history: each play, newest first, a day at a time ---------- */
+function dayName(day, short) { // 2026-12-07 → "Today", "Yesterday", "Monday 7 December" (with the year when it isn't this one). short: "Mon 7 Dec", the same whenever it's read
+  const [y, m, d] = day.split("-").map(Number), then = new Date(y, m - 1, d), now = new Date(), back = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - then) / 864e5);
+  const year = y !== now.getFullYear() ? { year: "numeric" } : {};
+  if (short) return then.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", ...year });
+  return back === 0 ? "Today" : back === 1 ? "Yesterday" : then.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", ...year });
+}
+function daySession(plays, from) { // a day's plays (newest first) as a queue: in the order they were played, from the one picked, with what came before it ahead of it. Each song once
+  const order = [...plays].reverse().filter((p) => S.byId.has(p.id)), k = Math.max(0, order.indexOf(from));
+  const after = [...new Set(order.slice(k).map((p) => p.id))], later = new Set(after), before = [...new Set(order.slice(0, k).map((p) => p.id))].filter((id) => !later.has(id));
+  return { ids: [...before, ...after], start: before.length };
+}
+async function pageHistory() {
+  let most = 400, h = null;
+  const box = el("div", {}, el("p", { class: "loading" }, "Reading your plays…")), sub = el("span", { class: "sub" });
+  view.replaceChildren(el("div", { class: "history-page" }, el("div", { class: "page-head" }, el("h1", {}, "History"), sub), box));
+  const sinceWords = (day) => { const w = dayName(day); return w === "Today" || w === "Yesterday" ? w.toLowerCase() : `on ${w}`; };
+  const row = (p, day, plays) => {
+    const s = S.byId.get(p.id), time = el("span", { class: "when", title: exactTime(p.at) }, p.at.slice(11, 16));
+    if (!s) return el("div", { class: "row gone" }, time, el("div", { class: "cover blank" }), el("div", { class: "grow" }, el("div", { class: "now" }, p.song || "A song"), el("div", { class: "was" }, "Not here any more")));
+    const again = () => { const { ids, start } = daySession(plays, p); playQueue(ids, start, `Played ${dayName(day, true)}`); };
+    return el("div", { class: "row has-play", dataset: { song: s.id }, onclick: () => openDrawer(s.id) },
+      time, coverEl(s, again, `Play ${dayName(day) === "Today" ? "today's" : "that day's"} songs again from ${songName(s)}`),
+      el("div", { class: "grow" }, el("div", { class: "now", title: songName(s) }, s.title || s.file), el("div", { class: "was", title: s.artist }, artistLinks(s))),
+      el("span", { class: "time" }, clock(s.secs)));
+  };
+  const paint = () => {
+    const plays = h.plays;
+    sub.textContent = h.total > plays.length ? `The last ${fmt(plays.length)} of ${fmt(h.total)} plays` : plural(h.total, "play");
+    if (!plays.length) return box.replaceChildren(el("p", { class: "empty" }, "Nothing played yet. A song counts once you've heard half of it, or 4 minutes if that comes first."));
+    const days = new Map();
+    for (const p of plays) { const day = p.at.slice(0, 10); if (!days.has(day)) days.set(day, []); days.get(day).push(p); }
+    let told = false; // where the plays from before every time was kept start, a word about them
+    box.replaceChildren(...[...days].flatMap(([day, list]) => {
+      const songs = list.map((p) => S.byId.get(p.id)).filter(Boolean), secs = sum(songs.map((s) => s.secs || 0));
+      const note = !told && (!h.since || list.some((p) => p.at < h.since)) ? (told = true, el("p", { class: "note history-note" }, h.since
+        ? `Every play is listed from ${sinceWords(h.since.slice(0, 10))} on. Before that, Pressling kept only each song's first and last play, so earlier days show some of what you heard.`
+        : "From now on every play is listed. Before, Pressling kept only each song's first and last play, so these days show some of what you heard.")) : null;
+      return [note, el("section", { class: "history-day" }, el("h2", { class: "section" }, dayName(day), el("span", { class: "day-sum" }, `${plural(list.length, "play")}${secs ? ` · ${longTime(secs)}` : ""}`)),
+        el("div", { class: "rows" }, list.map((p) => row(p, day, list))))].filter(Boolean);
+    }), ...(h.total > plays.length ? [el("div", { class: "actions history-more" }, el("button", { class: "btn small", type: "button", onclick: () => { most *= 2; load(); } }, "Show more"))] : [])); // (replaceChildren would write out a null)
+    markPlaying();
+  };
+  const load = async () => {
+    const got = await fetch(`/api/history?most=${most}`, { cache: "no-store" }).then((r) => r.json()).catch(() => null);
+    if (!location.hash.startsWith("#/history")) return;
+    if (!got || got.error) return box.replaceChildren(el("p", { class: "empty" }, (got && got.error) || "Couldn't read your plays. Is the app still running?"));
+    h = got;
+    paint();
+  };
+  await load();
 }
 
 /* ---------- songs ---------- */
@@ -595,6 +650,7 @@ function pageSongs(params) {
     const order = S.sort.key === "playlist" ? S.lists.get(f.playlist) : null; // a playlist stays in its own order until you sort it by a column
     const list = S.songs.filter(matcher(f)).sort(order ? (a, b) => order.get(a.id) - order.get(b.id) : comparator(S.sort));
     S.list = list.map((s) => s.id);
+    S.listName = [listName(f.playlist), f.album, f.label, f.artist, f.genre, f.q.trim() ? `Search “${f.q.trim()}”` : "", f.country, f.from ? (f.from === f.to ? `${f.from}` : `${f.from}–${f.to}`) : "", f.decade && f.decade !== "none" ? `The ${f.decade}s` : ""].find(Boolean) || (f.area === "library" ? "All your songs" : AREAS[f.area]) || "Songs"; // what a queue played from here is called among the earlier ones
     paintHead(list);
     chips.replaceChildren(...[["playlist", "Playlist"], ["album", "Album"], ["artist", "Artist"], ["label", "Label"], ["country", "Country"]].filter(([k]) => f[k]).map(([k, w]) => chipOff(`${w}: ${k === "playlist" ? listName(f[k]) : f[k]}`, () => { f[k] = ""; update(); })),
       ...(f.from ? [chipOff(f.from === f.to ? `Year: ${f.from}` : `Years: ${f.from}–${f.to}`, () => { f.from = f.to = ""; update(); })] : [])); // (the order is the Sort menu's to show)
@@ -1230,6 +1286,8 @@ async function looksRight(song, on) { // written down at once, like `pressling v
 }
 const undoAnswer = (song, kind, d) => (d && d.action === "right" ? looksRight(song, false) : decide(song, kind, null));
 const answerOf = (key) => S.decisions[key] || (checkedNow.has(key) ? { kind: "auto", action: "right" } : null);
+const SETTLED = new Set(["keep", "added", "stream", "right"]), SHOWN_FOR = 864e5; // answers with nothing left to do, and how long a song's panel goes on showing one
+const answeredLongAgo = (d) => !!(d && SETTLED.has(d.action) && d.at && Date.now() - new Date(d.at) > SHOWN_FOR); // (an answer still waiting to be carried out stays, and To check's Show what's decided keeps them all)
 function doubleLines(s, c, inPanel) { // what to look at before saying it's right: the names, the tags, the cover, the record and how sure Curate was
   if (c.kind !== "auto") return null;
   const cover = ["Cover", c.px ? `${c.px[0]} × ${c.px[1]}` : s.cover ? "yes" : "none"]; // the panel lists the rest already
@@ -2415,7 +2473,8 @@ function extrasSetting() { // the app is a music player; the Curator and Spotify
 function playingSetting() { // how songs are played, kept on this device
   return el("div", { class: "card accent-setting" }, el("h2", {}, "Playing"),
     el("p", { class: "note" }, "A song that opens or closes with a second or more of near silence starts where its sound does, and the next one comes once it's over, with the crossfade or without. Each song is measured the first time it plays, and the file isn't changed. To check always plays the whole file."),
-    el("label", { class: "filter-check vibe-note" }, el("input", { type: "checkbox", checked: skipQuiet, onchange: (e) => { skipQuiet = e.target.checked; store("curator-quiet", skipQuiet ? "on" : "off"); armedId = null; if (skipQuiet) { learnEdges(current()); learnEdges(S.byId.get(P.queue[upNext()])); } } }), "Skip a long quiet start or end")); // at once: the next song is readied again, and with it on, this one and the next are measured
+    el("label", { class: "filter-check vibe-note" }, el("input", { type: "checkbox", checked: skipQuiet, onchange: (e) => { skipQuiet = e.target.checked; store("curator-quiet", skipQuiet ? "on" : "off"); armedId = null; if (skipQuiet) { learnEdges(current()); learnEdges(S.byId.get(P.queue[upNext()])); } } }), "Skip a long quiet start or end"),
+    el("div", { class: "actions" }, el("button", { class: "btn small", type: "button", title: "Or press ? anywhere", onclick: showKeys }, "Keyboard shortcuts"))); // at once: the next song is readied again, and with it on, this one and the next are measured
 }
 function behindSetting() { // how an effect shows behind the page, kept on this device
   return el("div", { class: "card accent-setting" }, el("h2", {}, "The picture behind the page"),
@@ -2746,7 +2805,7 @@ function paintPanel() {
       } }, "Something wrong with this one?"));
   };
   paint();
-  const checks = s.checks.filter((c) => c.kind !== "flag");
+  const checks = s.checks.filter((c) => c.kind !== "flag" && !answeredLongAgo(S.decisions[`${c.kind}:${s.key}`]));
   drawer.replaceChildren();
   fill(drawer, {}, [
     close,
@@ -2757,7 +2816,7 @@ function paintPanel() {
       isNow ? null : queueButtons([s.id]),
       favButton(s), listButton([s.id], songName(s) || s.file), radioButton(s)),
     findLine(s),
-    queueList(s), recordList(s), songFacts(s),
+    queueList(s), earlierQueues(s), recordList(s), songFacts(s),
     s.area === "library" && extra("curator") ? [el("h3", {}, "How sure"), howSure(s)] : null,
     s.was && s.was !== s.file && extra("curator") ? [el("h3", {}, "Your file was called"), el("div", { class: "box" }, s.was)] : null,
     checks.length ? [el("h3", {}, "To check"), checks.map((c) => el("div", { class: "box" }, el("strong", {}, KINDS[c.kind].label), el("div", { class: "item-why" }, c.why), doubleLines(s, c, true), alreadyIn(c), recordLine(c), gameLine(c), audioLine(c), soundLine(c), spotifyLine(c), betterLine(c),
@@ -2784,7 +2843,7 @@ function paintNowQueue() { // on its own, so changing the queue doesn't pull the
   if (hidden) return box.replaceChildren(el("button", { class: "btn small now-side-show", type: "button", title: "Show Up next and About this song again", onclick: () => set("curator-now-hidden", "") }, icon(about ? "tag" : "upnext", 14), about ? "About this song" : "Up next"));
   const tab = (on, label, value) => el("button", { class: `pill${on ? " on" : ""}`, type: "button", "aria-pressed": String(on), onclick: () => set("curator-now-side", value) }, label);
   const body = !s ? [] : about ? el("div", { class: "now-about-song" }, songFacts(s), s.area === "library" && extra("curator") ? el("div", { class: "now-sure" }, trustTag(s), el("span", { class: "note" }, (TRUST[s.trust] || TRUST.unknown).long)) : null, recordList(s))
-    : queueList(s, true) || el("p", { class: "note" }, "Nothing after this song.");
+    : [earlierQueues(s), queueList(s, true) || el("p", { class: "note" }, "Nothing after this song.")].flat(); // the queues before this one above it, as the list below fills the rest. (The queue is a heading and its list)
   box.replaceChildren(el("div", { class: "now-side-head" }, el("div", { class: "pills now-side-tabs", role: "group", "aria-label": "Show" }, tab(!about, "Up next", ""), tab(about, "About this song", "about")),
     el("button", { class: "icon-btn now-side-hide", type: "button", title: "Hide this side", "aria-label": "Hide this side", onclick: () => set("curator-now-hidden", "1") }, icon("x", 16))), ...[body].flat().filter(Boolean));
   const on = box.querySelector(".track.on");
@@ -2854,7 +2913,7 @@ function moveArm() {
 }
 function emptyDeck() { // nothing loaded yet: a turntable at rest, and one way to get going
   return [el("div", { class: "sleeve now bare" }, tonearm(), disc()), el("p", { class: "empty-line" }, "Nothing on the deck yet"), el("p", { class: "note" }, "Play a song, or click one, to see it here."),
-    S.lib.length ? el("button", { class: "btn primary", type: "button", onclick: () => playQueue(shuffled(S.lib).map((x) => x.id), 0, "Shuffle") }, icon("shuffle", 16), "Play something") : null];
+    S.lib.length ? el("button", { class: "btn primary", type: "button", onclick: () => playQueue(shuffled(S.lib).map((x) => x.id), 0, "Shuffle") }, icon("shuffle", 16), "Play something") : null, earlierQueues(null, true)];
 }
 
 /* ---------- the color of the buttons: the usual green, one you pick, or the one on the record that's playing ---------- */
@@ -3349,13 +3408,16 @@ const ambient = (() => { // a tiny picture stretched over the window: it looks b
 let audio = $("#audio"); // the deck you're listening to. In a crossfade the song on its way out keeps playing on the other one
 const decks = [audio, el("audio", { preload: "auto" })];
 audio.after(decks[1]);
-const P = { queue: [], i: -1, label: "", original: null, shuffle: false, repeat: "off", radio: null }; // original: the order to go back to when shuffle goes off. radio: the song a radio started from
+const P = { queue: [], i: -1, label: "", name: "", original: null, shuffle: false, repeat: "off", radio: null }; // original: the order to go back to when shuffle goes off. radio: the song a radio started from. name: what a queue with no label is called among the earlier ones (the Songs list it came from)
 const current = () => S.byId.get(P.queue[P.i]);
 let dragging = false, wanted = false; // wanted: the music is meant to be playing. Kept here because a file that fails to load already reads as paused by the time the page hears of it
-function playQueue(ids, start, label, radio) {
+function playQueue(ids, start, label, radio, name) {
   if (label !== "To check") S.listen = false;
   const list = [...ids]; // its own copy: the queue changes, the list it came from doesn't
+  keepQueue({ name: label || name || "", ids: list });
+  queueHeard = false;
   P.label = label || "";
+  P.name = label ? "" : name || "";
   P.radio = radio || null;
   if (P.shuffle && list.length > 1 && label !== "To check" && label !== "Shuffle" && !radio) {
     P.original = list;
@@ -3447,7 +3509,7 @@ let resumeAt = 0, lastSaved = 0;
 function saveSpot() { // where you are, so a reload or tomorrow picks up from here
   if (!P.queue.length) return;
   lastSaved = performance.now();
-  store("curator-player", JSON.stringify({ queue: P.queue.slice(0, 8000), i: P.i, label: P.label, original: P.original ? P.original.slice(0, 8000) : null, radio: P.radio, at: Math.floor(audio.currentTime || resumeAt || 0) }));
+  store("curator-player", JSON.stringify({ queue: P.queue.slice(0, 8000), i: P.i, label: P.label, name: P.name, original: P.original ? P.original.slice(0, 8000) : null, radio: P.radio, at: Math.floor(audio.currentTime || resumeAt || 0) }));
 }
 function restoreSpot() {
   let saved = null;
@@ -3459,14 +3521,16 @@ function restoreSpot() {
   P.queue = known(saved.queue);
   P.i = P.queue.indexOf(id);
   P.label = typeof saved.label === "string" ? saved.label : "";
+  P.name = typeof saved.name === "string" ? saved.name : "";
   P.original = Array.isArray(saved.original) ? known(saved.original) : null;
   P.radio = S.byId.has(saved.radio) ? saved.radio : null;
+  queueHeard = true; // it was on the deck last time: changing it keeps it among the earlier ones
   loadCurrent(false, +saved.at || 0);
 }
 /* When the library is read again, a song whose file has moved (a genre change moves it to another folder) comes back under a new id.
    What's queued follows it there, by its artist and title. A song that has really gone leaves the queue, unless it's the one playing. */
 function reconcile(was) {
-  if (![P.queue, P.original || [], S.list].some((list) => list.some((id) => !S.byId.has(id)))) return; // nothing moved: the usual case
+  if (![P.queue, P.original || [], S.list, ...earlier.map((q) => q.queue)].some((list) => list.some((id) => !S.byId.has(id)))) return; // nothing moved: the usual case
   const name = (s) => `${s.area}\n${s.artist}\n${s.title}`, fresh = new Map(S.songs.filter((s) => !was.has(s.id)).map((s) => [name(s), s.id]));
   const now = (id) => (S.byId.has(id) ? id : (was.has(id) && fresh.get(name(was.get(id)))) || null), playing = P.queue[P.i], queue = [];
   const follow = (list) => list.map((id) => now(id) || (id === playing ? id : null)).filter((id) => id !== null);
@@ -3478,11 +3542,75 @@ function reconcile(was) {
   S.list = S.list.map(now).filter((id) => id !== null);
   if (P.radio) P.radio = now(P.radio);
   if (drawerSong) drawerSong = now(drawerSong) || drawerSong;
+  earlier.forEach((q) => { // the earlier queues follow their songs too. One that has gone stays in them: picking the queue up again goes past it
+    q.queue = q.queue.map((id) => now(id) || id);
+    if (q.original) q.original = q.original.map((id) => now(id) || id);
+    if (q.radio) q.radio = now(q.radio) || q.radio;
+  });
+  saveEarlier();
   saveSpot();
 }
 function playFrom(id) {
   const i = S.list.indexOf(id);
-  i >= 0 ? playQueue(S.list, i, "") : playQueue([id], 0, "");
+  i >= 0 ? playQueue(S.list, i, "", null, S.listName) : playQueue([id], 0, "");
+}
+/* ---------- earlier queues: the last 20 you moved on from, each kept at the song and the second it stopped, to pick up again ---------- */
+const QUEUES_KEPT = 20, QUEUE_ROOM = 1500, NOT_KEPT = new Set(["To check", "To add", "To take out", "Inbox", "New downloads"]); // (those are work, not listening)
+let earlier = readEarlier(), queueHeard = false, earlierOpen = false; // queueHeard: the queue on now has played (one changed before a note of it was heard isn't kept). earlierOpen: their fold, as you left it
+function readEarlier() {
+  let list = null;
+  try { list = JSON.parse(store("curator-queues") || "[]"); } catch { list = null; }
+  return Array.isArray(list) ? list.filter((q) => q && Array.isArray(q.queue) && q.queue.length && Number.isInteger(q.i) && q.i >= 0 && q.i < q.queue.length) : [];
+}
+function saveEarlier() { // when the browser's room for them runs out, the oldest go first
+  for (let n = earlier.length; n >= 0; n--) {
+    try { localStorage.setItem("curator-queues", JSON.stringify(earlier.slice(0, n))); earlier = earlier.slice(0, n); return; } catch { /* one fewer, and again */ }
+  }
+}
+const sameSongs = (a, b) => { if (a.length !== b.length) return false; const set = new Set(a); return b.every((id) => set.has(id)); };
+const queueTitle = (q) => { // what an earlier queue is called: its label, the list it came from, or its first song
+  if (q.label || q.name) return q.label || q.name;
+  const first = S.byId.get(q.queue.find((id) => S.byId.has(id)));
+  return first ? `${first.title || first.file}${q.size > 1 ? ` and ${plural(q.size - 1, "more song")}` : ""}` : "A queue";
+};
+function keepQueue(next) { // the queue on now, about to make way for another, kept as it stands. next: what's coming instead ({name, ids}): the same songs under the same name are the same queue, started from another song
+  if (!queueHeard || !P.queue.length || !current() || NOT_KEPT.has(P.label)) return;
+  const all = P.original || P.queue;
+  if (next && next.name === (P.label || P.name) && sameSongs(all, next.ids)) return;
+  const from = Math.max(0, Math.min(P.i - 100, P.queue.length - QUEUE_ROOM)), d = new Date(), z = (n) => String(n).padStart(2, "0");
+  const entry = { label: P.label, name: P.name, queue: P.queue.slice(from, from + QUEUE_ROOM), i: P.i - from, size: P.queue.length, at: Math.floor(audio.currentTime || 0), radio: P.radio || null,
+    original: P.original && P.original.length <= QUEUE_ROOM ? [...P.original] : null, when: `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}T${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}` };
+  const called = entry.label || entry.name, same = (q) => (called ? (q.label || q.name) === called : !(q.label || q.name) && sameSongs(q.original || q.queue, entry.original || entry.queue)); // one of each: the newest
+  earlier = [entry, ...earlier.filter((q) => !same(q))].slice(0, QUEUES_KEPT);
+  saveEarlier();
+}
+function resumeQueue(q) { // an earlier queue on again, at the song and the second it stopped at. The one on now takes its place among the earlier ones
+  const here = q.queue.filter((id) => S.byId.has(id)), stopped = q.queue[q.i];
+  earlier = earlier.filter((x) => x !== q);
+  if (!here.length) { saveEarlier(); paintQueues(); return toast("None of those songs are here any more."); }
+  let at = here.indexOf(stopped);
+  if (at < 0) { const next = q.queue.slice(q.i + 1).find((id) => S.byId.has(id)); at = next ? here.indexOf(next) : here.length - 1; } // its song has gone: the one after it
+  keepQueue({ name: queueTitle(q), ids: q.original || q.queue });
+  S.listen = false;
+  Object.assign(P, { queue: here, i: at, label: q.label || "", name: q.label ? "" : q.name || "", original: q.original ? q.original.filter((id) => S.byId.has(id)) : null, radio: S.byId.has(q.radio) ? q.radio : null });
+  queueHeard = false;
+  saveEarlier();
+  loadCurrent(true, here[at] === stopped ? +q.at || 0 : 0);
+  toast(`Back to ${queueTitle(q)}.`);
+}
+function paintQueues() { paintPanel(); if (onNowPage() && !current()) pageNow(); } // (the panel paints Now Playing's side as well)
+function earlierQueues(s, open) { // under what's playing (in its panel and on Now Playing) and on an empty deck: the queues you moved on from
+  if (s && (!current() || current().id !== s.id)) return null;
+  const list = earlier.filter((q) => q.queue.some((id) => S.byId.has(id)));
+  if (!list.length) return null;
+  return el("details", { class: "twin earlier", open: open || earlierOpen, ontoggle: (e) => { if (!open) earlierOpen = e.target.open; } }, el("summary", {}, `Earlier queues · ${list.length}`),
+    el("div", { class: "tracks earlier-list" }, list.map((q) => {
+      const stopped = S.byId.get(q.queue[q.i]), name = queueTitle(q);
+      return el("div", { class: "track earlier-q" },
+        el("button", { class: "track-go", type: "button", title: `Pick it up again${stopped ? ` at ${songName(stopped) || stopped.file}` : ""}`, onclick: () => resumeQueue(q) },
+          el("span", { class: "q-name" }, name), el("span", { class: "q-sub" }, [stopped ? `at ${stopped.title || stopped.file}` : null, plural(q.size || q.queue.length, "song"), ago(q.when)].filter(Boolean).join(" · "))),
+        el("button", { class: "track-x", type: "button", title: "Forget this queue", "aria-label": `Forget ${name}`, onclick: () => { earlier = earlier.filter((x) => x !== q); saveEarlier(); paintQueues(); } }, icon("x", 13)));
+    })));
 }
 function step(d) {
   const size = P.queue.length, round = (n) => (P.repeat === "all" && size ? ((n % size) + size) % size : n); // round again
@@ -4302,7 +4430,8 @@ function startRadio(s) {
   const picks = radioPicks(s, new Set([s.id]), RADIO_BATCH), label = `Radio: ${s.title || s.file}`;
   if (current() && current().id === s.id) { // it's on already: it carries on, and only what comes next changes
     S.listen = false;
-    Object.assign(P, { queue: [s.id, ...picks], i: 0, original: null, label, radio: s.id });
+    keepQueue({ name: label, ids: [s.id, ...picks] });
+    Object.assign(P, { queue: [s.id, ...picks], i: 0, original: null, label, name: "", radio: s.id });
     showSong(s);
   } else playQueue([s.id, ...picks], 0, label, s.id);
   toast(`Radio started from ${s.title || s.file}.`);
@@ -4545,7 +4674,7 @@ onDeck("error", () => {
     else audio.pause();
   }
 });
-onDeck("playing", () => { failed = 0; playedId = current() ? current().id : ""; });
+onDeck("playing", () => { failed = 0; playedId = current() ? current().id : ""; queueHeard = true; });
 onDeck("seeking", () => { quietFor = ""; }); // moved by hand before its sound was measured: it stays where it was put
 onDeck("timeupdate", () => {
   countListening();
@@ -4690,7 +4819,8 @@ paintKick();
 $(".brand").prepend(logo());
 $(".logo").addEventListener("click", (e) => { if (!calm.matches) e.currentTarget.animate({ rotate: ["0deg", "1440deg"] }, { duration: 2300, easing: "cubic-bezier(.12,.7,.25,1)" }); }); // given a push, it spins and slows down
 /* Type the word "acid" anywhere that isn't a text box: a smiley rolls along the deck, hopping over the orb, and the app goes acid yellow until the song ends. */
-let typedLately = "";
+let typedLately = "", typedAt = 0, spelling = null; // spelling: the key just pressed carries on one of the words, so it isn't a shortcut as well
+const spells = (typed, words) => words.some((w) => { for (let n = 2; n <= w.length; n++) if (typed.endsWith(w.slice(0, n))) return true; return false; }); // the end of what was typed is a word, or the start of one past its first letter
 function rollSmiley(visitor, waited) { // now and then it trips on the way: sticks its tongue out over the orb, runs through the rainbow, or stops and melts into a puddle. visitor: it came by itself, as one of the app's visitors (then it is quicker across)
   if (calm.matches || rolling || !surprises.ontop) return; // (one at a time; and with "Things on top" off nothing comes over the app, typed for or not: the word still turns the app acid yellow)
   if (!visitor && !waited && visiting()) { FX.shoo(); setTimeout(() => rollSmiley(false, true), 480); return; } // typed for while somebody is over the app: they make way first, and it rolls half a second later
@@ -4720,7 +4850,10 @@ function rollSmiley(visitor, waited) { // now and then it trips on the way: stic
 }
 window.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.altKey || e.metaKey || e.key.length !== 1 || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+  if (performance.now() - typedAt > 2000) typedLately = ""; // a word is typed in one go
+  typedAt = performance.now();
   typedLately = (typedLately + e.key.toLowerCase()).slice(-6);
+  if (spells(typedLately, [...(FX ? FX.words : []), "dance", "bob", "acid"])) spelling = e; // (the keys' own listener, further down, hears it after this one)
   const word = FX && FX.words.find((w) => typedLately.endsWith(w));
   if (word) { // in the picture if there is one, or else on the app itself
     typedLately = "";
@@ -4862,7 +4995,7 @@ if ("mediaSession" in navigator) {
 }
 
 /* ---------- frame ---------- */
-const PAGES = ["home", "songs", "artists", "albums", "labels", "check", "get", "add", "progress", "settings", "now"];
+const PAGES = ["home", "songs", "artists", "albums", "labels", "check", "get", "add", "progress", "settings", "now", "history"];
 const NAV = [["home", "Overview", "home", "#/"], ["songs", "Songs", "music", "#/songs"], ["artists", "Artists", "user", "#/artists"], ["albums", "Albums", "disc", "#/albums"], ["labels", "Labels", "tag", "#/labels"], ["check", "To check", "ears", "#/check"], ["get", "Get songs", "import", "#/get"], ["add", "Playlists", "listadd", "#/add"], ["progress", "Progress", "bars", "#/progress"]];
 $("#rail-links").replaceChildren(...NAV.map(([k, label, ic, href]) => el("a", { class: "nav", href, dataset: { page: k } }, icon(ic, 18), label, ["check", "get", "add"].includes(k) ? el("span", { class: "count", id: `${k}-count` }) : null)));
 $("#vol-icon").append(icon("vol", 16));
@@ -4938,7 +5071,7 @@ function route(back) {
   document.querySelectorAll(".nav").forEach((n) => { const on = n.dataset.page === page; n.classList.toggle("active", on); on ? n.setAttribute("aria-current", "page") : n.removeAttribute("aria-current"); });
   moveNav();
   paintRailLists();
-  const pages = { home: pageHome, songs: pageSongs, artists: pageArtists, albums: pageAlbums, labels: pageLabels, check: pageCheck, get: pageGet, add: pageAdd, progress: pageProgress, settings: pageSettings, now: pageNow };
+  const pages = { home: pageHome, history: pageHistory, songs: pageSongs, artists: pageArtists, albums: pageAlbums, labels: pageLabels, check: pageCheck, get: pageGet, add: pageAdd, progress: pageProgress, settings: pageSettings, now: pageNow };
   if (!extra("curator")) Object.assign(pages, { check: curatorOff, get: curatorOff, progress: curatorOff });
   (pages[page] || pageHome)(params);
   syncFx();
@@ -4949,23 +5082,68 @@ function route(back) {
   openNext = "";
   if (open) openDrawer(open); else if (roomy.matches) showPanel(); else closeDrawer();
   if (wantFull && onNowPage()) { wantFull = false; fullFx(true); }
+  if (wantSearch) { wantSearch = false; const box = $("#song-search"); if (box) box.focus(); }
 }
 window.addEventListener("hashchange", () => { if (entry) scrolls.set(entry, view.scrollTop); route(true); }); // (the page you leave is still showing here)
+/* ---------- the keyboard: the player's keys, and ? for the list of them all ---------- */
+let muteSoon = 0, wantSearch = false; // muteSoon: an M waits a moment, as it can be the start of a word. wantSearch: Songs' search box takes the keyboard once the page is drawn
+function toggleMute() { // M: the sound off, and on again at the volume it had
+  const vol = $("#vol"), was = +vol.value;
+  if (was > 0) store("curator-unmuted", String(was));
+  vol.value = was > 0 ? 0 : Math.min(1, +store("curator-unmuted") || 0.8);
+  volumeWas = +vol.value; // (the slider wasn't moved: no surprise for all the way up)
+  setVolume();
+  fillRange(vol);
+  store("curator-volume", vol.value);
+  toast(+vol.value ? "Sound on." : "Muted. M turns the sound on again.");
+}
+function findSongs() { // / or Ctrl+K: the search box of the page you're on, or else the one on Songs
+  const box = $("#song-search");
+  if (box) { box.focus(); box.select(); return; }
+  wantSearch = true;
+  location.hash = "#/songs";
+}
+function playKeys(e) { // the player's letters: true when the key was one of them
+  const k = e.key, s = current();
+  if ((k === "N" || k === "P") && e.shiftKey) { if (s) step(k === "N" ? 1 : -1); return true; } // (with Shift, like Shift and an arrow: on Now Playing, N alone gives the picture another version)
+  if (k === "l" || k === "L") {
+    if (s) { const was = isFavourite(s); toggleFavourite(s, $("#np-heart")).then(() => { if (isFavourite(s) !== was) toast(was ? `Took ${songName(s) || s.file} out of Favourites.` : `Added ${songName(s) || s.file} to Favourites.`); }); }
+    return true;
+  }
+  if (k === "m" || k === "M") { clearTimeout(muteSoon); muteSoon = setTimeout(() => { muteSoon = 0; toggleMute(); }, 350); return true; }
+  if (k === "o" || k === "O") { $("#now-toggle").click(); return true; }
+  if (k === "?") { showKeys(); return true; }
+  return false;
+}
+function showKeys() { // every key there is, on one card
+  const keys = (...combos) => el("dt", {}, combos.map((c, i) => [i ? " or " : null, el("kbd", {}, c)]));
+  const group = (title, rows) => [el("h3", {}, title), el("dl", { class: "keys-list" }, rows.filter(Boolean).map(([k, what]) => [k, el("dd", {}, what)]))];
+  modal("Keyboard shortcuts", () => [el("div", { class: "keys-sheet" },
+    group("Playing", [[keys("Space"), "Play or pause"], [keys("←", "→"), "Back or on 10 seconds"], [keys("Shift+N", "Shift+→"), "The next song"], [keys("Shift+P", "Shift+←"), "The song before"],
+      [keys("L"), "Add the song playing to Favourites, or take it out"], [keys("M"), "Mute, and the sound on again"]]),
+    group("Getting around", [[keys("O"), "Now Playing, open or closed"], FX && !calm.matches ? [keys("F"), "Just the picture"] : null, [keys("/", "Ctrl+K"), "Search"], [keys("Esc"), "Close what's open"], [keys("?"), "This list"]]),
+    FX && !calm.matches ? group("On Now Playing, with an effect on", [[keys("V"), "The next effect"], [keys("N"), "Another version of it"], canRecord() ? [keys("R"), "Record it, or stop"] : null, [keys("K"), "In full view: keep the controls on screen"]]) : null,
+    extra("curator") ? group("Quick To check", [[keys("1–9"), "Answer"], [keys("N"), "Skip"], [keys("B"), "Back"], [keys("U"), "Undo"], [keys("R"), "Start the song again"]]) : null)]);
+}
 window.addEventListener("keydown", (e) => {
   if ($("dialog[open]")) return; // the box over the page has the keyboard
   if (e.key === "Escape" && document.body.classList.contains("deck-more")) { setMore(false); return e.preventDefault(); } // (only the sheet, not the page under it as well)
-  const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName);
+  const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName), spelled = spelling === e;
+  if (spelled && muteSoon) { clearTimeout(muteSoon); muteSoon = 0; } // that M was the start of a word
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") { findSongs(); return e.preventDefault(); } // a search, from anywhere (a text box too)
   if (!typing && quickKeys && quickKeys(e)) return e.preventDefault();
   if (e.key === "Escape" && fxFull) return fullFx(false);
-  if (!typing && FX && !e.ctrlKey && !e.altKey && !e.metaKey && e.key === "f") { goFull(); return e.preventDefault(); } // just the picture, from anywhere
-  if (!typing && FX && onNowPage() && !e.ctrlKey && !e.altKey && !e.metaKey && e.key === "v") { // the next effect
+  const letter = !typing && !e.ctrlKey && !e.altKey && !e.metaKey && !spelled; // a key that's a shortcut, not part of a word being typed
+  if (letter && FX && e.key === "f") { goFull(); return e.preventDefault(); } // just the picture, from anywhere
+  if (letter && FX && onNowPage() && e.key === "v") { // the next effect
     const all = ["", ...FX.names.flatMap(([k]) => fxStyles[k].map(([style]) => style))];
     setFx(all[(all.indexOf(fxName) + 1) % all.length]);
     return e.preventDefault();
   }
-  if (!typing && fxFull && !e.ctrlKey && !e.altKey && !e.metaKey && e.key === "k" && !e.repeat) { setFullKeep(!fxKeep); toast(fxKeep ? "The controls stay on screen." : "The controls go when the mouse rests."); return e.preventDefault(); } // keep the controls, or let them go
-  if (!typing && FX && fxName && onNowPage() && !e.ctrlKey && !e.altKey && !e.metaKey && e.key === "n") { FX.another(); return e.preventDefault(); } // another version of it
-  if (!typing && FX && fxName && onNowPage() && !e.ctrlKey && !e.altKey && !e.metaKey && e.key === "r" && !e.repeat && canRecord()) { toggleRecord(); return e.preventDefault(); } // start or stop recording it
+  if (letter && fxFull && e.key === "k" && !e.repeat) { setFullKeep(!fxKeep); toast(fxKeep ? "The controls stay on screen." : "The controls go when the mouse rests."); return e.preventDefault(); } // keep the controls, or let them go
+  if (letter && FX && fxName && onNowPage() && e.key === "n") { FX.another(); return e.preventDefault(); } // another version of it
+  if (letter && FX && fxName && onNowPage() && e.key === "r" && !e.repeat && canRecord()) { toggleRecord(); return e.preventDefault(); } // start or stop recording it
+  if (letter && !e.repeat && playKeys(e)) return e.preventDefault();
   if (e.key === "Escape") { if (onNowPage()) closeNow(); else if (!roomy.matches) closeDrawer(); }
   else if (e.code === "Space" && !typing && !(e.target.closest && e.target.closest("button, a, summary, [role=button]"))) { e.preventDefault(); togglePlay(); } // on a button, a link, a fold or a chart's column, Space presses that instead
   else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !typing && !e.ctrlKey && !e.altKey && !e.metaKey && current()) { // ten seconds either way, or with Shift a song
@@ -4974,7 +5152,7 @@ window.addEventListener("keydown", (e) => {
     if (e.shiftKey) step(way);
     else if (audio.duration) audio.currentTime = Math.max(0, Math.min(audio.duration - 0.5, audio.currentTime + way * 10));
   }
-  else if (e.key === "/" && !typing && $("#song-search")) { e.preventDefault(); $("#song-search").focus(); }
+  else if (e.key === "/" && !typing) { e.preventDefault(); findSongs(); }
 });
 async function safeLoad() {
   try { await load(); paintPanel(); followFile(); return true; } catch { view.replaceChildren(el("p", { class: "empty" }, "Couldn't read the library. Is the server still running?")); return false; }
