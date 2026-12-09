@@ -248,6 +248,17 @@ body.fx-full .artist-link { cursor: inherit; text-decoration: none; } /* in Full
 .table tr[data-song] { cursor: pointer; }
 .table tr[data-song]:hover td { background: var(--surface); }
 .table tr.playing td { background: var(--accent-soft); }
+.table tr.chosen td { background: color-mix(in srgb, var(--accent) 15%, var(--bg)); } /* songs selected to act on together, with the bar under the list */
+.table tr.chosen:hover td { background: color-mix(in srgb, var(--accent) 21%, var(--bg)); }
+.table tr.chosen td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.chosen-bar { position: sticky; bottom: -40px; z-index: 4; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; width: fit-content; max-width: 100%; margin: 16px auto 0; padding: 8px 8px 8px 16px; border-radius: var(--r-lg);
+  border: 1px solid var(--glass-edge, var(--line)); box-shadow: var(--glass-shadow, 0 12px 32px rgba(0, 0, 0, .35));
+  background: var(--streaks, none), var(--panel-light, none), linear-gradient(var(--glass-solid, var(--bg)), var(--glass-solid, var(--bg))), var(--bg); } /* like the new-downloads notice: solid, so the rows it floats over don't show through */
+.chosen-count { margin-right: 6px; font-weight: 600; color: var(--ink); white-space: nowrap; }
+@container content (max-width: 760px) { .chosen-word { display: none; } } /* a narrow window: the bar's buttons are their icons */
+body.choosing .toast { bottom: calc(var(--player-h) + 90px); } /* above the bar */
+body.choosing #new-downloads { display: none; } /* the bar has the place for now: the notice comes back when nothing's selected */
+@media (hover: none) { .table tr[data-song] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } } /* holding a song selects it, not its words */
 .c-cover { width: 56px; } .c-album { width: 16%; } .c-year { width: 62px; } .c-genre { width: 12%; } .c-len { width: 64px; } .c-kbps { width: 68px; } .c-plays { width: 62px; } .c-trust { width: 142px; }
 td.num, th.num { text-align: right; }
 .t-main { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 500; text-align: left; max-width: 100%; white-space: nowrap; }

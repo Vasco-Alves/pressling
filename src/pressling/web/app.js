@@ -396,6 +396,7 @@ function clearPage() {
   S.more = null;
   quickKeys = quickFollow = null;
   hideTip();
+  chosen.clear(); chosenFrom = chosenPaint = null; document.body.classList.remove("choosing"); // a selection is the page's
 }
 
 /* ---------- overview ---------- */
@@ -693,8 +694,45 @@ function pageSongs(params) {
     toast(`Took ${songName(s) || s.file} out of ${own.name}.`);
     row.remove();
     S.list = S.list.filter((id) => id !== s.id);
-    if (S.list.length) paintHead(S.list.map((id) => S.byId.get(id))); else update();
+    chosen.delete(s.id);
+    if (S.list.length) { paintHead(S.list.map((id) => S.byId.get(id))); paintChosen(); } else update();
   }
+  function takeOutChosen(own, ids) { // the selected songs out of this playlist: with more than one, a question first
+    const go = async () => {
+      const r = await post("/api/playlists/remove", { list: own.id, ids });
+      if (r.error) return toast(r.error);
+      tookLists(r);
+      const one = ids.length === 1 ? S.byId.get(ids[0]) : null;
+      toast(`Took ${one ? songName(one) || one.file : plural(ids.length, "song")} out of ${own.name}.`);
+      const gone = new Set(ids), rows = [...results.querySelectorAll("tr[data-song]")].filter((row) => gone.has(row.dataset.song));
+      ids.forEach((id) => chosen.delete(id));
+      if (rows.length < ids.length) return update(); // some weren't drawn yet: the list again
+      rows.forEach((row) => row.remove()); // the rows go by themselves, so you keep your place in a long list
+      S.list = S.list.filter((id) => !gone.has(id));
+      if (S.list.length) { paintHead(S.list.map((id) => S.byId.get(id))); paintChosen(); } else update();
+    };
+    if (ids.length === 1) return go();
+    modal(`Take ${plural(ids.length, "song")} out of ${own.name}?`, (box) => [
+      el("p", { class: "note" }, "Only the playlist changes. The songs stay in your library."),
+      el("div", { class: "modal-go" }, el("button", { class: "linkish", type: "button", onclick: () => box.close() }, "Cancel"),
+        el("button", { class: "btn primary small", type: "button", onclick: () => { box.close(); go(); } }, "Take them out"))]);
+  }
+  const chosenSaid = el("span", { class: "chosen-count", "aria-live": "polite" }), chosenBar = el("div", { class: "chosen-bar", role: "region", "aria-label": "Selected songs", hidden: true });
+  const paintChosen = () => { // how many are selected, and what to do with them, in the list's order
+    const ids = S.list.filter((id) => chosen.has(id)), n = ids.length, own = ownHere();
+    document.body.classList.toggle("choosing", n > 0);
+    chosenBar.hidden = !n;
+    chosenSaid.textContent = n ? `${plural(n, "song")} selected` : "";
+    const act = (words, ic, run, primary, said = words) => el("button", { class: `btn small${primary ? " primary" : ""}`, type: "button", title: said, "aria-label": said, onclick: run }, icon(ic, 14), el("span", { class: "chosen-word" }, words)); // (on a narrow window only the icons show)
+    chosenBar.replaceChildren(chosenSaid, ...(!n ? [] : [
+      act("Play", "play", () => playQueue(ids, 0, "", null, `${plural(n, "song")} from ${S.listName}`), true),
+      act("Play next", "upnext", () => enqueue(ids, true)),
+      act("Add to queue", "listadd", () => enqueue(ids)),
+      act("Add to playlist", "plus", () => addToList(ids, plural(n, "song"))),
+      ...(own ? [act("Take out", "minus", () => takeOutChosen(own, ids), false, `Take ${n === 1 ? "it" : "them"} out of ${own.name}`)] : []),
+      el("button", { class: "icon-btn chosen-x", type: "button", title: "Clear the selection (Esc)", "aria-label": "Clear the selection", onclick: unchoose }, icon("x", 16))]));
+  };
+  chosenPaint = paintChosen; // (choose() repaints the bar of the page that's showing)
   function update() {
     sync();
     results.replaceChildren();
@@ -704,8 +742,11 @@ function pageSongs(params) {
     const order = S.sort.key === "playlist" ? S.lists.get(f.playlist) : null; // a playlist stays in its own order until you sort it by a column
     const all = S.songs.filter(matcher(f)).sort(order ? (a, b) => order.get(a.id) - order.get(b.id) : comparator(S.sort)), list = smart && smart.smart.most ? all.slice(0, smart.smart.most) : all;
     S.list = list.map((s) => s.id);
+    const listed = new Set(S.list);
+    for (const id of chosen) if (!listed.has(id) || S.songView === "grid") chosen.delete(id); // only what the list shows stays selected (the covers don't show it)
     S.listName = smart ? smart.name : [listName(f.playlist), f.album, f.label, f.artist, f.genre, f.q.trim() ? `Search “${f.q.trim()}”` : "", f.country, f.from ? (f.from === f.to ? `${f.from}` : `${f.from}–${f.to}`) : "", f.decade && f.decade !== "none" ? `The ${f.decade}s` : ""].find(Boolean) || (f.area === "library" ? "All your songs" : AREAS[f.area]) || "Songs"; // what a queue played from here is called among the earlier ones
     paintHead(list);
+    paintChosen();
     chips.replaceChildren(...[["playlist", "Playlist"], ["album", "Album"], ["artist", "Artist"], ["label", "Label"], ["country", "Country"]].filter(([k]) => f[k]).map(([k, w]) => chipOff(`${w}: ${k === "playlist" ? listName(f[k]) : f[k]}`, () => { f[k] = ""; update(); })),
       ...(f.from ? [chipOff(f.from === f.to ? `Year: ${f.from}` : `Years: ${f.from}–${f.to}`, () => { f.from = f.to = ""; update(); })] : [])); // (the order is the Sort menu's to show)
     paintSort();
@@ -759,7 +800,7 @@ function pageSongs(params) {
       extra("curator") ? pick("How sure", "trust", [["", "How sure: any"], ...Object.entries(TRUST).map(([k, t]) => [k, t.label])]) : null,
       (S.meta.my_playlists || []).length ? pick("Spotify lists", "spotify", [["", "Spotify lists: any"], ["yes", `On a Spotify list (${fmt(onLists)})`], ["no", `On no Spotify list (${fmt(inScope().length - onLists)})`]]) : null,
       moreButton, sorter, toggle), more,
-    chips, head, el("div", { class: "list-head" }, countLine, el("div", { class: "actions" }, adder, smartSaver, exporter.button)), exporter.panel, results));
+    chips, head, el("div", { class: "list-head" }, countLine, el("div", { class: "actions" }, adder, smartSaver, exporter.button)), exporter.panel, results, chosenBar));
   update();
 }
 function sortable(box, selector, moved) { // drag a row to a new place, or use Alt and the arrow keys. moved(row, before): before is the row it now goes in front of, or null for the end
@@ -799,11 +840,43 @@ function sortable(box, selector, moved) { // drag a row to a new place, or use A
     if (to) move(row, e.key === "ArrowUp" ? to : to.nextElementSibling);
   });
 }
+/* ---------- several songs at once. On Songs, Ctrl+click (⌘ on a Mac) selects a song or unselects it, Shift+click selects every song from
+   the last one picked to this one, Ctrl+A every song listed, and Esc none. On a phone, hold a song, then tap the others. The bar under the
+   list does what a song's own buttons do, for all of them ---------- */
+const chosen = new Set(); // the songs selected, by id. Only songs the list shows: a filter that leaves one out lets it go
+let chosenFrom = null, chosenPaint = null, lastPointer = "mouse"; // chosenFrom: where Shift+click counts from. chosenPaint: the bar of the page that's showing
+function chooseRange(list, from, to) { // the songs from one to the other, either way round, in the list's order
+  const a = list.indexOf(from), b = list.indexOf(to);
+  return a < 0 || b < 0 ? [to] : list.slice(Math.min(a, b), Math.max(a, b) + 1);
+}
+function choose(ids, on) {
+  for (const id of ids) on ? chosen.add(id) : chosen.delete(id);
+  for (const row of document.querySelectorAll(".table tr[data-song]")) row.classList.toggle("chosen", chosen.has(row.dataset.song));
+  if (chosenPaint) chosenPaint();
+}
+function unchoose() { chosenFrom = null; choose([...chosen], false); }
+function chooseClick(e, id) { // true when the click selected songs, instead of doing what a click does
+  const range = e.shiftKey, one = e.ctrlKey || e.metaKey, tap = lastPointer === "touch" && chosen.size > 0; // (once songs are selected on a phone, a tap selects too)
+  if (!range && !one && !tap) return false;
+  if (range && chosenFrom && S.list.includes(chosenFrom)) choose(chooseRange(S.list, chosenFrom, id), true);
+  else { choose([id], !chosen.has(id)); chosenFrom = id; }
+  return true;
+}
 function renderTable(box, list, update, takeOut, moved) {
   const head = (label, key, cls) => el("th", { class: cls }, el("button", { type: "button", class: S.sort.key === key ? "on" : "", onclick: () => {
     S.sort = { key, dir: S.sort.key === key ? -S.sort.dir : NEWEST_FIRST[key] ? -1 : 1 }; update();
   } }, `${label}${S.sort.key === key ? (S.sort.dir > 0 ? " ↑" : " ↓") : ""}`));
   const body = el("tbody");
+  body.addEventListener("pointerdown", (e) => { lastPointer = e.pointerType || "mouse"; }, true);
+  body.addEventListener("mousedown", (e) => { if ((e.shiftKey || e.ctrlKey || e.metaKey) && e.target.closest("tr[data-song]")) e.preventDefault(); }); // selecting songs selects no words, and drags nothing
+  body.addEventListener("click", (e) => { const row = e.target.closest("tr[data-song]"); if (row && chooseClick(e, row.dataset.song)) { e.preventDefault(); e.stopPropagation(); } }, true); // first, so a button or a link in the row doesn't act as well
+  body.addEventListener("contextmenu", (e) => { // on a phone, holding a song selects it
+    const row = e.target.closest("tr[data-song]");
+    if (!row || lastPointer !== "touch") return;
+    e.preventDefault();
+    choose([row.dataset.song], !chosen.has(row.dataset.song));
+    chosenFrom = row.dataset.song;
+  });
   const holder = el("div"), sure = extra("curator"); // how sure each song is only means something with the Curator on
   box.replaceChildren(el("table", { class: "table" },
     el("colgroup", {}, ["c-cover", "", "c-album", "c-genre", "c-year", "c-len", "c-kbps", "c-plays", ...(sure ? ["c-trust"] : [])].map((c) => el("col", { class: c }))), // the words on the left, the numbers together on the right
@@ -811,7 +884,7 @@ function renderTable(box, list, update, takeOut, moved) {
       head("Album", "album", "c-album"), head("Genre", "genre", "c-genre"), head("Year", "year", "c-year num"), head("Length", "secs", "c-len num"), head("kbps", "kbps", "c-kbps num"), head("Plays", "plays", "c-plays num"), sure ? head("How sure", "trust", "c-trust") : null)),
     body), holder);
   if (moved) sortable(body, "tr", moved);
-  lazy(body, list, (s) => el("tr", { class: `has-play${moved ? " can-move" : ""}${isFavourite(s) ? " fav" : ""}`, draggable: moved ? "true" : null, dataset: { song: s.id }, onclick: () => openDrawer(s.id) },
+  lazy(body, list, (s) => el("tr", { class: `has-play${moved ? " can-move" : ""}${isFavourite(s) ? " fav" : ""}${chosen.has(s.id) ? " chosen" : ""}`, draggable: moved ? "true" : null, dataset: { song: s.id }, onclick: () => openDrawer(s.id) },
     el("td", { class: "c-cover" }, coverEl(s, () => playFrom(s.id))),
     el("td", { class: "t-cell" }, el("button", { class: "t-main", type: "button", title: s.title, onclick: (e) => { e.stopPropagation(); openDrawer(s.id); } }, s.title), el("span", { class: "t-sub", title: s.artist }, artistLinks(s)),
       takeOut ? el("button", { class: "row-add row-out", type: "button", title: "Take out of this playlist", "aria-label": `Take ${songName(s)} out of this playlist`, onclick: (e) => { e.stopPropagation(); takeOut(s, e.currentTarget.closest("tr")); } }, icon("x", 15)) : null,
@@ -5240,6 +5313,7 @@ function showKeys() { // every key there is, on one card
     group("Playing", [[keys("Space"), "Play or pause"], [keys("←", "→"), "Back or on 10 seconds"], [keys("Shift+N", "Shift+→"), "The next song"], [keys("Shift+P", "Shift+←"), "The song before"],
       [keys("L"), "Add the song playing to Favourites, or take it out"], [keys("M"), "Mute, and the sound on again"]]),
     group("Getting around", [[keys("O"), "Now Playing, open or closed"], FX && !calm.matches ? [keys("F"), "Just the picture"] : null, [keys("/", "Ctrl+K"), "Search"], [keys("Esc"), "Close what's open"], [keys("?"), "This list"]]),
+    group("Several songs at once, on Songs", [[keys("Ctrl+click"), "Select a song, or unselect it"], [keys("Shift+click"), "Select the songs from the last one you selected to this one"], [keys("Ctrl+A"), "Select every song listed"], [keys("Esc"), "Clear the selection"]]),
     FX && !calm.matches ? group("On Now Playing, with an effect on", [[keys("V"), "The next effect"], [keys("N"), "Another version of it"], canRecord() ? [keys("R"), "Record it, or stop"] : null, [keys("K"), "In full view: keep the controls on screen"]]) : null,
     extra("curator") ? group("Quick To check", [[keys("1–9"), "Answer"], [keys("N"), "Skip"], [keys("B"), "Back"], [keys("U"), "Undo"], [keys("R"), "Start the song again"]]) : null)]);
 }
@@ -5249,6 +5323,7 @@ window.addEventListener("keydown", (e) => {
   const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName), spelled = spelling === e;
   if (spelled && muteSoon) { clearTimeout(muteSoon); muteSoon = 0; } // that M was the start of a word
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") { findSongs(); return e.preventDefault(); } // a search, from anywhere (a text box too)
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "a" && !typing && chosenPaint && $(".table tr[data-song]")) { choose(S.list, true); return e.preventDefault(); } // on Songs, every song listed rather than the page's words
   if (!typing && quickKeys && quickKeys(e)) return e.preventDefault();
   if (e.key === "Escape" && fxFull) return fullFx(false);
   const letter = !typing && !e.ctrlKey && !e.altKey && !e.metaKey && !spelled; // a key that's a shortcut, not part of a word being typed
@@ -5262,7 +5337,7 @@ window.addEventListener("keydown", (e) => {
   if (letter && FX && fxName && onNowPage() && e.key === "n") { FX.another(); return e.preventDefault(); } // another version of it
   if (letter && FX && fxName && onNowPage() && e.key === "r" && !e.repeat && canRecord()) { toggleRecord(); return e.preventDefault(); } // start or stop recording it
   if (letter && !e.repeat && playKeys(e)) return e.preventDefault();
-  if (e.key === "Escape") { if (onNowPage()) closeNow(); else if (!roomy.matches) closeDrawer(); }
+  if (e.key === "Escape") { if (onNowPage()) closeNow(); else if (chosen.size) unchoose(); else if (!roomy.matches) closeDrawer(); }
   else if (e.code === "Space" && !typing && !(e.target.closest && e.target.closest("button, a, summary, [role=button]"))) { e.preventDefault(); togglePlay(); } // on a button, a link, a fold or a chart's column, Space presses that instead
   else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !typing && !e.ctrlKey && !e.altKey && !e.metaKey && current()) { // ten seconds either way, or with Shift a song
     e.preventDefault();
