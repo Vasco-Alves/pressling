@@ -208,7 +208,7 @@ Checking a song includes asking whether a better recording of it exists: first t
 3. **Leave it on To check**, where the person can open the link or ignore it: `pressling maybe-better "Genre/Artist - Title.mp3" "<link>" --why "official upload; yours is 128 kbps"`. Add `--checked` only if `better` accepted that copy (its `accepted` entry has the `url`). One link per song: a second replaces the first.
 4. **If they say yes** (a `better` answer with the link as its note, or they tell you):
    - If they set up **Settings → Better copies** (their own downloader, or yt-dlp), `pressling swap "Genre/Artist - Title.mp3" "<link>"` fetches it and does everything below; the page's **Use found version** does the same. Otherwise get the file from the person (or use their own downloader if they've told you to), and run `pressling swap "Genre/Artist - Title.mp3" --file <the copy> --why "..."`.
-   - `swap` only goes ahead when the copy is the same recording (by fingerprint) and not worse above 16 kHz, and when the song's name is the one its tags give. It moves the old copy to the `Set aside` folder next to the log (nothing is deleted), writes the new one with the song's same tags, cover, name and folder, logs it with the original as `src`, and takes the link and the answer off To check. On any doubt it changes nothing and says why.
+   - `swap` only goes ahead when the copy is the same recording (by fingerprint) and not worse above 16 kHz, and when the song's name is the one its tags give. It moves the old copy to the `Set aside` folder next to the log (nothing is deleted), writes the new one with the song's same tags, cover, name and folder, logs it with the original as `src` and with what the old row said about the song (Auto-matched until someone checks it, a genre question, unverified), and takes the link and the answer off To check. On any doubt it changes nothing and says why.
      It works while the song plays in the app: the music doesn't stop, and the player goes on from the same place with the new copy once the page reads the library again (at once after **Use found version**; after `swap`, at the page's next **Read the library again** or answer). If another program has the file open (a player, say), it can't be moved: `swap` says so and changes nothing, so ask the person to close it there and run it again.
    - If the length changed, tell them: Spotify matches local files by length too, so playlist entries for that song need adding again.
 
@@ -298,7 +298,9 @@ JSON-aware tool: if it stops being valid JSON, the page refuses to save answers 
   in 2% steps misses a real match when the speed falls between two steps; a true match lines up in every piece, a cover
   of the same song only in a few.
 - **Sped-up rips.** Many uploads play 3–8% fast (turntable pitch +8%). "Shorter than the record" can mean
-  faster, not cut. `same` estimates the speed from how fast matched chunks advance and resamples.
+  faster, not cut. `same` estimates the speed from how fast matched chunks advance and resamples. An uploader can go further
+  than a turntable: an upload of Charanjit Singh's Raga Bhairavi was pitched down 14.5% to its uploader's liking, and none of its
+  pieces was found as it was. `same` undoes up to 20% slow or 25% fast, going by the length when no piece is found.
 - **Sped up with the pitch kept.** Some uploads change the tempo and keep the pitch (a key lock), so undoing them like a
   turntable fails. `same` then undoes the tempo alone and says so ("plays 9.0% fast with its pitch kept"). Samarkande's
   Daydream was one, and an edit a minute shorter too. That track repeats itself, so pieces of the edit were found in

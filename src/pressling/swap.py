@@ -92,8 +92,23 @@ def unusable(path):
                                                 "so it wasn't kept. Set your downloader to make MP3s (Settings, under Better copies).")
 
 
-def swap_in(paths, song_path, new_audio, url="", why=""):
-    """Put `new_audio` in place of the library song at `song_path`, with its tags, cover, name and folder; your copy goes to Set aside.
+def what_stays(row):
+    """What a song's log row says about the song rather than its file, which a new copy of the same recording leaves as it was: that it went in with
+    nobody double-checking it (Auto-matched, or picked by you) or was checked, a question about its genre, a song kept unverified. The page reads
+    these from the song's latest row, the swap's from then on: Charanjit Singh's Raga Bhairavi lost its genre question, and its Auto-matched, to one."""
+    kept = []
+    for part in ((row or {}).get("notes") or "").split(";"):
+        part = part.strip()
+        low = part.lower()
+        if part.startswith((tagwriter.AUTO_NOTE, tagwriter.PICK_NOTE, "verified:")) or low.startswith("genre toss-up") or re.search(r"genre (is )?a guess", low) \
+                or any(word in low for word in ("unverified", "placeholder", "original not found")):
+            kept.append(part)
+    return kept
+
+
+def swap_in(paths, song_path, new_audio, url="", why="", row=None):
+    """Put `new_audio` in place of the library song at `song_path`, with its tags, cover, name and folder; your copy goes to Set aside. `row`: the
+    song's log row, whose word on the song itself stays on the new one's (what_stays).
     Returns what happened ({dest, set_aside, before, after, status, how}). Raises Fail when nothing was swapped: then nothing has changed."""
     lib = os.path.normpath(paths["library"])
     song_path = os.path.normpath(song_path)
@@ -120,7 +135,7 @@ def swap_in(paths, song_path, new_audio, url="", why=""):
     mine, found = samerec.hf_db(song_path), samerec.hf_db(new_audio)
     if mine is not None and found is not None and found < mine - QUIETER_DB:
         raise Fail(f"It isn't better than yours: above 16 kHz it has {found:.0f} dB against your {mine:.0f} dB.")
-    notes = "; ".join(x for x in (f"better copy from {url}" if url else "better copy", " ".join(str(why).split())[:300], info.get("how", "")) if x)
+    notes = "; ".join(x for x in (*what_stays(row), f"better copy from {url}" if url else "better copy", " ".join(str(why).split())[:300], info.get("how", "")) if x)
     entry = dict(key="better", artist=fields["artist"], title=fields["title"], album=fields["album"], year=fields["year"], genre=fields["genre"],
                  discogs=tags.get("comment", ""), folder=folder, notes=notes, audio=new_audio)
     aside = os.path.join(apply._aside_folder(paths), f"{datetime.datetime.now():%Y-%m-%d %H-%M-%S} better copies", folder, os.path.basename(song_path))
@@ -196,7 +211,7 @@ def start(server, song_id):
     if not server.curate_lock.acquire(blocking=False):
         return dict(error="Curate is running, or another swap. Try again when it's finished.")
     swaps = server.__dict__.setdefault("swaps", {})
-    key, paths = song["key"], collection.paths
+    key, paths, row = song["key"], collection.paths, collection._log_row(song["_path"], song["_rel"])
     swaps[key] = dict(state="fetching")
     stop = server.swap_stop = threading.Event()  # closing the app stops a download (nothing is moved until the copy is in)
 
@@ -206,7 +221,7 @@ def start(server, song_id):
                 with samerec.scratch(os.path.join(paths["work"], "fetched")) as folder:
                     new = fetch(link["url"], folder, how, command, stop)
                     swaps[key] = dict(state="comparing")
-                    result = swap_in(paths, song["_path"], new, link["url"], link.get("why", ""))
+                    result = swap_in(paths, song["_path"], new, link["url"], link.get("why", ""), row)
                 forget(paths, key, collection)
             swaps[key] = dict(state="done", said=said(result))
         except (Fail, curate.Stop) as ex:
@@ -234,14 +249,15 @@ def main(song_name, url=None, file=None, why=""):
     song = curate._library_song([s for s in collection.songs.values() if s["area"] == "library"], song_name)
     if not song:
         return 1
+    row = collection._log_row(song["_path"], song["_rel"])
     try:
         with curate._OneAtATime(os.path.join(os.path.dirname(paths["log"]), "curate.lock"), said="Curate is running on this library. Try again when it's finished."):
             if file:
-                result = swap_in(paths, song["_path"], os.path.abspath(file), url or "", why)
+                result = swap_in(paths, song["_path"], os.path.abspath(file), url or "", why, row)
             else:
                 how, command = setting()
                 with samerec.scratch(os.path.join(paths["work"], "fetched")) as folder:
-                    result = swap_in(paths, song["_path"], fetch(url, folder, how, command), url, why)
+                    result = swap_in(paths, song["_path"], fetch(url, folder, how, command), url, why, row)
             forget(paths, song["key"], collection)
     except (Fail, curate.Stop) as ex:
         print(f"  {song_name}: {ex}")

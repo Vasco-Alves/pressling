@@ -749,5 +749,41 @@ class SpedUpWithItsPitchKept(unittest.TestCase):
         self.assertEqual(filters, ["asetrate=44037,aresample=48000", "atempo=0.917431"])  # at the file's own rate (48 kHz here), then the tempo alone
 
 
+
+# A copy slowed down further than a turntable goes: none of its pieces is found as it is, and once its speed is undone every one lines up.
+NOTHING_FOUND = chunks(*((t, 0.0, 0.47) for t in range(0, 340, 20)))
+IN_LINE = chunks(*((t, t, 0.06) for t in range(0, 300, 20)))
+
+
+class SlowedDownByItsUploader(unittest.TestCase):
+    """An uploader can pitch a song down to their own liking: Charanjit Singh's Raga Bhairavi came 14.5% slow. Up to a fifth slow or a
+    quarter fast, the speed the length gives is undone and tried."""
+
+    def compare(self, mine, theirs):
+        tried = []
+
+        def undo(copy, factor, how, out):
+            tried.append((how, round(factor, 4)))
+            return how
+
+        with tempfile.TemporaryDirectory(prefix="same_") as tmp, mock.patch.object(samerec.fp, "fingerprint", side_effect=lambda path: path),                 mock.patch.object(samerec.fp, "compare", return_value=(0.47, 0, 999)), mock.patch.object(samerec, "_undo_speed", side_effect=undo),                 mock.patch.object(samerec, "duration", side_effect={"copy.mp3": mine, "reference.webm": theirs}.get),                 mock.patch.object(samerec.fpdrift, "analyse", side_effect=lambda fingerprint, reference: (IN_LINE, 1.0) if fingerprint == "turntable" else (NOTHING_FOUND, None)):
+            same, info = samerec.same_recording("copy.mp3", "reference.webm", tmp)
+        return same, info, tried
+
+    def test_a_copy_slowed_down_by_a_seventh_is_the_same_recording(self):
+        same, info, tried = self.compare(347.44, 297.14)
+        self.assertTrue(same)
+        self.assertEqual(info["how"], "same recording; your copy plays 14.5% slow")
+        self.assertEqual(tried, [("turntable", 0.8552)])
+
+    def test_so_is_one_sped_up_by_a_fifth(self):
+        same, info, _ = self.compare(250.0, 300.0)
+        self.assertEqual((same, info["how"]), (True, "same recording; your copy plays 20.0% fast"))
+
+    def test_further_off_nothing_is_tried(self):
+        same, info, tried = self.compare(450.0, 297.14)  # two thirds of the speed: another version, not this one slowed down
+        self.assertEqual((same, info["how"], tried), (False, "no match", []))
+
+
 if __name__ == "__main__":
     unittest.main()

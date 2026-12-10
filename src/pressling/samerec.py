@@ -6,7 +6,7 @@ Verdict "same" when either:
   - the whole-file bit error rate is < 0.2, or
   - >= 70% of 20 s chunks align (BER < 0.3) and the alignment moves in step (robust slope 0.97-1.03,
     or an edit: sections cut out, or put in another order),
-    directly or after undoing the speed difference: like a turntable (tempo and pitch together),
+    directly or after undoing the speed difference (up to 20% slow or 25% fast): like a turntable (tempo and pitch together),
     or the tempo alone (a copy sped up with its pitch kept).
 Usage: pressling same <copy> <reference> [--tmp DIR]
 The reference is a file, or a YouTube link: that's fetched for the comparison and deleted after it.
@@ -26,6 +26,9 @@ from . import fpdrift
 from .config import ytdlp_python
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# How far off a copy's speed can be and still be undone: up to 20% slow or 25% fast (a factor and its inverse). A turntable goes 8% either way,
+# and an uploader can go further: an upload of Charanjit Singh's Raga Bhairavi, pitched down to its uploader's liking, plays 14.5% slow.
+SLOWEST, FASTEST = 0.8, 1.25
 
 
 def _probe(p, entry):
@@ -88,7 +91,7 @@ def _undo_speed(copy, factor, how, out):
         sr = int(_probe(copy, "stream=sample_rate"))
         change = f"asetrate={round(sr / factor)},aresample={sr}"
     else:
-        change = f"atempo={1 / factor:.6f}"  # factor is between 0.88 and 1.12, inside what one atempo can do
+        change = f"atempo={1 / factor:.6f}"  # factor is between SLOWEST and FASTEST, inside what one atempo can do (0.5 to 100)
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", copy, "-af", change, out], check=True)
     return out
 
@@ -105,12 +108,13 @@ def same_recording(copy, ref, tmp):
     if ok:
         return True, {**info, "how": "chunks align (copy cut or faded)"}
     # speed difference: estimate it from how fast matched chunks advance (robust to cuts), else from the
-    # length ratio; then undo it on the copy, turntable-style, else the tempo alone, and try again
+    # length ratio; then undo it on the copy, turntable-style, else the tempo alone, and try again. Pieces are found as they are only while
+    # the speed is near (a copy 14.5% slow is 2.7 semitones down too, and none of its pieces is found), so further off the length says it
     good = [r for r in rows if r["ber"] < 0.3]
     steps = sorted((b["t_b"] - a["t_b"]) / (b["t_a"] - a["t_a"]) for a, b in zip(good, good[1:])
                    if b["t_a"] > a["t_a"] and 0.88 < (b["t_b"] - a["t_b"]) / (b["t_a"] - a["t_a"]) < 1.12)
     factor = steps[len(steps) // 2] if len(steps) >= 3 else duration(ref) / duration(copy)
-    if 0.88 < factor < 1.12 and abs(factor - 1) > 0.004:
+    if SLOWEST < factor < FASTEST and abs(factor - 1) > 0.004:
         os.makedirs(tmp, exist_ok=True)
         info["speed_factor"] = round(factor, 4)
         plays = f"your copy plays {abs(factor - 1) * 100:.1f}% {'fast' if factor > 1 else 'slow'}"

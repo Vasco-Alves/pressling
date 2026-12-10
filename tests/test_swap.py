@@ -288,5 +288,52 @@ class TheCommand(WithASong):
         self.unchanged()
 
 
+
+class WhatStays(WithASong):
+    """A new copy of a song leaves what its log row says about the song itself: how it went in (Auto-matched until someone checks it), a question
+    about its genre, a song kept unverified. The page reads these from the song's latest row, the swap's from then on."""
+
+    def added(self, notes):
+        with open(self.log, "w", encoding="utf-8", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=tagwriter.LOG_FIELDS)
+            writer.writeheader()
+            writer.writerow(dict(date="2026-12-10T00:52:27", status="ok", src=os.path.join(self.root, "A - Song (1999).mp3"), dest=self.song, artist="A",
+                                 title="Song", genre="Trance", year="1999", discogs="https://www.discogs.com/release/1", notes=notes))
+
+    def swapped(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["--config", self.cfg, "swap", "Trance/A - Song.mp3", "--file", self.new, "--why", "at the record's speed"]), 0, out.getvalue())
+        collection = webapp.Collection(self.paths)
+        collection.refresh()
+        return self.log_rows()[-1]["notes"], next(s for s in collection.songs.values() if s["area"] == "library")
+
+    def test_an_auto_matched_song_stays_so_with_its_genre_question(self):
+        self.added("matched automatically: only version on the record, no length on the record; genre toss-up: Trance / Acid; downloaded from https://youtu.be/sB4RYBpwV0A")
+        notes, song = self.swapped()
+        self.assertEqual(notes, "matched automatically: only version on the record, no length on the record; genre toss-up: Trance / Acid; better copy; "
+                                "at the record's speed; fingerprints match")  # (where your old copy was downloaded from isn't where this one was)
+        self.assertEqual(song["trust"], "auto")
+        self.assertIn("genre", [c["kind"] for c in song["checks"]])
+
+    def test_and_once_it_is_checked_it_is_verified(self):
+        self.added("matched automatically: only version on the record; genre toss-up: Trance / Acid")
+        self.swapped()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["--config", self.cfg, "verified", "Trance/A - Song.mp3", "--how", "its record and cover"]), 0, out.getvalue())
+        self.assertEqual(self.log_rows()[-1]["notes"], "genre toss-up: Trance / Acid; better copy; at the record's speed; fingerprints match; verified: its record and cover")
+
+    def test_a_song_kept_unverified_stays_unverified(self):
+        self.added("unverified: an unofficial remix, kept as you had it")
+        _, song = self.swapped()
+        self.assertEqual(song["trust"], "unverified")
+
+    def test_a_checked_song_keeps_its_check(self):
+        self.added("verified: its record and cover; downloaded from https://youtu.be/sB4RYBpwV0A")
+        notes, song = self.swapped()
+        self.assertEqual((notes, song["trust"]), ("verified: its record and cover; better copy; at the record's speed; fingerprints match", "verified"))
+
+
 if __name__ == "__main__":
     unittest.main()
