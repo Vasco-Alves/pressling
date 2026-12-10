@@ -418,6 +418,10 @@ JSON-aware tool: if it stops being valid JSON, the page refuses to save answers 
   that more say counts its whole family: Rank 1's Breathing is Progressive Trance, not the Breaks of 6 pressings. A
   brought song goes by your rules' pick too, your library's genre for its artist included (Kai Tracid's Too Many Times
   is Acid, like his Destructions), and a toss-up is between the styles tied for first.
+- **Nobody in particular.** Discogs credits an anonymous record to Unknown Artist, a compilation to Various, and a record
+  with no artist to No Artist. That's no one, so the genre one such song has says nothing about the next: Blue Man
+  Records' Mobular, a white label of 1996 whose record lists Abstract, Techno, Minimal and Acid alike, went in as Acid
+  with no question because another anonymous record in the library is Acid. Such a song's tie is a toss-up.
 - **The song's own record.** Promo samplers, advance copies, bootlegs, acetates and a CD-ROM edition aren't it: a
   record with a regular pressing is read first (Armin van Buuren's album Imagine, not Imagine (Sampler 2); U96's
   Club Bizarre, not its interactive CD-ROM), and one the search found only a promo of counts if its master lists a

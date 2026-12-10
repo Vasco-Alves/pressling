@@ -939,7 +939,7 @@ class Run:
         remaster = f'the record\'s recording, remastered ("{remastered}" in its name)' if remastered else ""
         if self.add(key, item, found, [f"{AUTO_NOTE}: {how}, {length}", self._sound_said(key, item, found), remaster, *found.get("notes", []), toss], said):
             if not toss:
-                self.history.setdefault(resolve.norm(found["artist"]), found["genre"])  # a genre nobody has judged doesn't decide the next song's
+                resolve.remember(self.history, found["artist"], found["genre"])  # a genre nobody has judged doesn't decide the next song's
             return True
         return not said or (self.songs.get(key) or {}).get("said") == said  # Stop was pressed before it could go in: your answer stays for the next run
 

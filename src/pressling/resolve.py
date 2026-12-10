@@ -299,6 +299,20 @@ def clean_title(title, pos, artist):
 
 STRAY = 8  # a kind of a style that fewer than one in this many of the pressings saying that style also say is a stray, and doesn't take its place: Darude's Feel
 # The Beat is Trance on 29 pressings, Hard Trance on 3 and Progressive Trance on 2; Rank 1's Breathing, Progressive Trance on 2 of its 16 Trance ones, is that
+NOBODY = {norm(n) for n in ("Unknown Artist", "Various", "No Artist")}  # Discogs's names for no one in particular (artist_sites.NOT_ARTISTS)
+
+
+def nobody(artist):
+    """Is this Discogs's name for no one in particular: Unknown Artist (an anonymous record), Various (a compilation) or No Artist? The genre one such song
+    has in your library says nothing about the next: Blue Man Records' Mobular, a white label of 1996 whose record lists Abstract, Techno, Minimal and Acid
+    alike, went in as Acid with no question, because another anonymous record of yours is Acid."""
+    return norm(artist or "") in NOBODY
+
+
+def remember(history, artist, genre):
+    """Keep the genre a song has as its artist's (history: {artist: genre}), for the next song of theirs. Nobody in particular has none."""
+    if not nobody(artist):
+        history.setdefault(norm(artist), genre)
 
 
 def pick_genre(group_results, rel, artist, history, preferred=None):
@@ -307,7 +321,8 @@ def pick_genre(group_results, rel, artist, history, preferred=None):
     the styles tied for first in a toss-up).
     A kind of a style counts every pressing of its family: a record that's Trance on 16 pressings and Progressive Trance on 8 is Progressive Trance, ahead of
     the Breakbeat 6 pressings say. A kind of a style only a stray pressing or two say (STRAY) doesn't take its place: Darude's Feel The Beat is Trance on 29 of
-    its 34 pressings, and Hard Trance on 3 (UK Garage on 3 too), and it's Trance. It's still among the styles it could be, for your rules to pick."""
+    its 34 pressings, and Hard Trance on 3 (UK Garage on 3 too), and it's Trance. It's still among the styles it could be, for your rules to pick.
+    A record of nobody in particular (Unknown Artist, Various) has no genre of its artist's to go by: its tie is a toss-up."""
     listed = [set(r.get("style") or []) for r in group_results]
     votes, order = {}, []
     for styles in listed:
@@ -336,7 +351,7 @@ def pick_genre(group_results, rel, artist, history, preferred=None):
         for p in preferred or []:
             if p and p in cands:
                 return p, options, False, "kept your existing genre", []
-    prev = history.get(norm(artist))
+    prev = None if nobody(artist) else history.get(norm(artist))
     if prev in cands:
         return prev, options, False, f"same as your other {artist} track", []
     top = [s for s in options if score(s) == score(options[0])]
@@ -1214,7 +1229,7 @@ def resolve(it, history, library_keys):
     if out["status"] == "notfound":
         out["status"] = "ready"
     if out["status"] == "ready" and genre:
-        history.setdefault(norm(artist), genre)
+        remember(history, artist, genre)
     return out
 
 
@@ -1231,7 +1246,7 @@ def load_history(log_path, settled_only=False):
                     newest.pop(r.get("src"), None)  # the match was wrong, so what it said about the artist doesn't count
         for r in newest.values():
             if not (settled_only and "genre toss-up" in (r.get("notes") or "").lower()):
-                history.setdefault(norm(r.get("artist")), r.get("genre"))
+                remember(history, r.get("artist"), r.get("genre"))
     return history
 
 
