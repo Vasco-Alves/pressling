@@ -450,6 +450,11 @@ JSON-aware tool: if it stops being valid JSON, the page refuses to save answers 
   that length: Peggy Gou's (It Goes Like) Nanana is 6:07, its Nanadub 6:06.
 - **Empty downloads.** A downloader can hand back an empty file (Bob Marley's Get Up, Stand Up, 0 bytes): Bring and
   Get songs don't keep it, and Curate holds one as empty, not as "185 s shorter than the record".
+- **Refused downloads.** YouTube refuses a download now and then ("HTTP Error 403: Forbidden") and gives the same one moments later:
+  Nico's Anouk was refused twice in 20 s and came 15 s after that. yt-dlp doesn't try again after that error, so every fetch (a swap, Bring,
+  Get songs, and those only to compare) asks up to four times in about a minute. A sign-in, age or bot check isn't asked again: that's for
+  the person. When nothing comes, the message gives the downloader's own error, wherever it prints it. If refusals go on, yt-dlp
+  probably needs an update: say so, and let the person do it.
 - **A remix on later pressings.** Reflekt's Need To Feel Loved has the Adam K & Soha Vocal Mix only on its pressings
   of 2009, titled like the forty of 2004 and 2005: when no pressing read lists the mix, a search for that very mix
   finds the ones that do, and it has their year. An upload's date (often the song's) never comes before a mix the

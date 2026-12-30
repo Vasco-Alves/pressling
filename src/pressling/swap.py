@@ -22,11 +22,18 @@ AUDIO = (".mp3", ".m4a", ".flac", ".ogg", ".opus", ".webm", ".wav")  # what a do
 FETCH_TIMEOUT_S = 15 * 60
 QUIETER_DB = 2  # a copy this much quieter above 16 kHz than yours isn't better
 WEB_LINK = re.compile(r"https?://[^\s\"'<>`]+")  # a link a downloader can be given: no spaces or quotes that could split its command line
+SAID_CHARS = 240  # how much of what a downloader said a message holds
+COLOURS = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")  # a terminal's colour codes, which a helper or a downloader prints when colour is forced
 CMD_READS = frozenset("&|^()%!")  # what Windows' cmd.exe reads outside quotes, when the downloader is a .bat or a .cmd: a link with these needs quotes round {url}
 
 
 class Fail(Exception):
     """Nothing was swapped. The message says why, in words for the person."""
+
+
+def plainly(said):
+    """What a helper or a downloader said, on one line and without colour codes."""
+    return " ".join(COLOURS.sub("", str(said or "")).split())
 
 
 def setting():
@@ -51,8 +58,17 @@ def save_setting(body):
     return None
 
 
+def _complaint(out, err):
+    """What a downloader that saved nothing said was wrong. yt-dlp writes its error to stderr, but a downloader built on it can print it among the rest, with advice
+    and a list of files after it. With no error in what it said, that's the end of it."""
+    lines = [line for text in (out, err) for line in map(plainly, (text or "").splitlines()) if line]  # (stderr last: of two errors, that's the one to go by)
+    errors = [line for line in lines if "ERROR: " in line] or [line for line in lines if re.search("error|fail", line, re.I) and not line.startswith("WARNING")]
+    return errors[-1].rpartition("ERROR: ")[2][:SAID_CHARS] if errors else " ".join(lines)[-SAID_CHARS:]
+
+
 def fetch(url, folder, how, command, stopping=None, timeout=FETCH_TIMEOUT_S):
-    """Fetch the better copy into `folder` (an empty folder made for it). Returns the song's path there; raises Fail when none came."""
+    """Fetch the better copy into `folder` (an empty folder made for it), asking again when the site refuses it (samerec.tries). Returns the song's path there;
+    raises Fail when none came."""
     if not WEB_LINK.fullmatch(url or ""):
         raise Fail("That isn't a web link a downloader can be given.")
     if how == "command":
@@ -68,18 +84,22 @@ def fetch(url, folder, how, command, stopping=None, timeout=FETCH_TIMEOUT_S):
                 "--audio-quality", "0", "-o", os.path.join(folder, "%(id)s.%(ext)s"), url]
     else:
         raise Fail("Choose how Pressling fetches better copies first: Settings, under Better copies.")
-    try:
-        _, err = fp.run_or_give_up(args, timeout, stopping, text=True, encoding="utf-8", errors="replace")
-    except fp.GaveUp as ex:
-        raise Fail(f"The download didn't finish: {ex}") from ex
-    except OSError as ex:
-        raise Fail(f"The downloader couldn't be started: {ex.strerror or ex}") from ex
-    found = [p for p in glob.glob(os.path.join(glob.escape(folder), "**", "*"), recursive=True) if os.path.splitext(p)[1].lower() in AUDIO]
-    if not found:
-        said = " ".join((err or "").split())[-240:]
-        raise Fail("The download finished, but no song came back." + (f" It said: {said}" if said else ""))
-    usable = [p for p in found if os.path.splitext(p)[1].lower() in tagwriter.KINDS]  # a downloader can leave the file it fetched (a .webm, say) beside the MP3 it made of it, both with the same time
-    return max(usable or found, key=os.path.getmtime)
+    for n in samerec.tries(stopping):
+        try:
+            out, err = fp.run_or_give_up(args, timeout, stopping, text=True, encoding="utf-8", errors="replace")
+        except fp.GaveUp as ex:
+            raise Fail(f"The download didn't finish: {ex}") from ex
+        except OSError as ex:
+            raise Fail(f"The downloader couldn't be started: {ex.strerror or ex}") from ex
+        found = [p for p in glob.glob(os.path.join(glob.escape(folder), "**", "*"), recursive=True) if os.path.splitext(p)[1].lower() in AUDIO]
+        if found:
+            usable = [p for p in found if os.path.splitext(p)[1].lower() in tagwriter.KINDS]  # a downloader can leave the file it fetched (a .webm, say) beside the MP3 it made of it, both with the same time
+            return max(usable or found, key=os.path.getmtime)
+        said = _complaint(out, err)
+        if not samerec.REFUSED.search(said):
+            raise Fail("The download finished, but no song came back." + (f" It said: {said}" if said else ""))
+    raise Fail(f"The site refused the download{f' {n} times in a row' if n > 1 else ''} ({said.rstrip('.')}). That usually passes, so try again later. "
+               "If it keeps happening, update yt-dlp or the downloader you use.")
 
 
 def unusable(path):

@@ -20,6 +20,8 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 
 from . import fpcompare as fp
 from . import fpdrift
@@ -152,8 +154,35 @@ def scratch(parent):
             print(f"Couldn't delete {folder}: please remove it by hand.", file=sys.stderr)
 
 
+# YouTube refuses a download now and then, and gives the same one moments later: Nico's Anouk was refused twice in 20 s and came 15 s after that. yt-dlp tries
+# again by itself after a site's own errors and a lost connection, but not after this one. (A sign-in, age or bot check is no refusal of this kind: it isn't asked again.)
+REFUSED = re.compile(r"\b403\b")  # "HTTP Error 403: Forbidden"
+WAITS_S = (5, 15, 30)  # before each further try
+
+
+def tries(stopping=None):
+    """The tries a refused download gets, numbered: the first at once, then one after each of WAITS_S. Setting `stopping` ends the wait and the tries."""
+    yield 1
+    stopping = stopping or threading.Event()
+    for n, wait in enumerate(WAITS_S, 2):
+        until = time.monotonic() + wait
+        while (left := until - time.monotonic()) > 0:
+            if stopping.wait(min(left, fp.CHECK_EVERY_S)):  # in short steps: on Windows, Ctrl+C has to wait for one to end
+                return
+        yield n
+
+
 def fetch_audio(video_id, folder, timeout=None, stopping=None):
-    """A video's audio, into a scratch() folder (with the yt-dlp interpreter from the config). Past `timeout`, or once `stopping` is set, it's given up on."""
+    """A video's audio, into a scratch() folder (with the yt-dlp interpreter from the config), asked for again when it's refused (tries). A try past `timeout` is
+    given up on, and so is everything once `stopping` is set."""
+    for _ in tries(stopping):
+        got = _fetch_audio(video_id, folder, timeout, stopping)
+        if not REFUSED.search(got.get("error") or ""):
+            break
+    return got
+
+
+def _fetch_audio(video_id, folder, timeout, stopping):
     try:
         out, err = fp.run_or_give_up([ytdlp_python(), "-I", os.path.join(HERE, "ytdlp_helper.py"), "audio", video_id, folder], timeout, stopping, text=True, encoding="utf-8", errors="replace")
     except fp.GaveUp as ex:

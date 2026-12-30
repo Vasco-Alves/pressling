@@ -159,6 +159,50 @@ class Fetching(unittest.TestCase):
         self.assertIn("no song came back", str(no.exception))
         self.assertIn("no luck", str(no.exception))
 
+    def counting(self, body):
+        """A downloader that counts its runs too: in its code, `run` is 1 the first time."""
+        return self.downloader("runs = os.path.join(os.path.dirname(folder), 'runs.txt')\nwith open(runs, 'a') as f:\n    f.write('x')\nrun = os.path.getsize(runs)\n" + body)
+
+    def runs(self):
+        return os.path.getsize(os.path.join(self.tmp.name, "runs.txt"))
+
+    def test_the_error_is_found_wherever_it_was_printed(self):
+        """A downloader built on yt-dlp printed all of this to stdout when Nico's Anouk failed, and the message said only that no song came back."""
+        said = ("Fetching data for: https://www.youtube.com/watch?v=abcdefghijk\nERROR: \x1b[0;31mERROR:\x1b[0m [youtube] abcdefghijk: Video unavailable\n\n"
+                "An error occurred: ERROR: [youtube] abcdefghijk: Video unavailable\n   If this keeps happening, update yt-dlp -- it is usually the fix.\nFILES: []")
+        with self.assertRaises(swap.Fail) as no:
+            swap.fetch(LINK, self.folder, "command", self.counting(f"print({said!r})\n"))
+        self.assertEqual(str(no.exception), "The download finished, but no song came back. It said: [youtube] abcdefghijk: Video unavailable")
+        self.assertEqual(self.runs(), 1)
+
+    def test_the_error_comes_before_a_warning_and_other_talk(self):
+        for out, err, said in (("", "WARNING: [youtube] x: error in a side request\nERROR: [youtube] x: Private video\n", "[youtube] x: Private video"),
+                               ("1 song failed\n", "WARNING: no error here\nLookupError: No results for A - Song\n", "LookupError: No results for A - Song"),
+                               ("Nothing found.\nGoodbye!\n", "", "Nothing found. Goodbye!"), ("", "", ""), (None, None, "")):
+            with self.subTest(said=said):
+                self.assertEqual(swap._complaint(out, err), said)
+
+    def test_a_refused_download_is_asked_for_again(self):
+        command = self.counting("if run < 3:\n    print('ERROR: unable to download video data: HTTP Error 403: Forbidden')\nelse:\n    open(os.path.join(folder, 'song.mp3'), 'wb').write(b'x')\n")
+        with mock.patch.object(samerec, "WAITS_S", (0, 0, 0)):
+            got = swap.fetch(LINK, self.folder, "command", command)
+        self.assertEqual((os.path.basename(got), self.runs()), ("song.mp3", 3))
+
+    def test_one_refused_every_time_says_so_and_what_to_do(self):
+        command = self.counting("print('ERROR: unable to download video data: HTTP Error 403: Forbidden')\n")
+        with mock.patch.object(samerec, "WAITS_S", (0, 0, 0)), self.assertRaises(swap.Fail) as no:
+            swap.fetch(LINK, self.folder, "command", command)
+        self.assertEqual(str(no.exception), "The site refused the download 4 times in a row (unable to download video data: HTTP Error 403: Forbidden). That usually passes, so try "
+                                            "again later. If it keeps happening, update yt-dlp or the downloader you use.")
+        self.assertEqual(self.runs(), 4)
+
+    def test_nothing_but_a_refusal_is_asked_for_again(self):
+        for n, said in enumerate(("[youtube] x: Sign in to confirm you're not a bot", "[youtube] x: Sign in to confirm your age", "HTTP Error 429: Too Many Requests"), 1):
+            with self.subTest(said=said), mock.patch.object(samerec, "WAITS_S", (0, 0, 0)), self.assertRaises(swap.Fail) as no:
+                swap.fetch(LINK, self.folder, "command", self.counting(f"print({'ERROR: ' + said!r})\n"))
+            self.assertIn(said, str(no.exception))
+            self.assertEqual(self.runs(), n, "asked once, each of them")
+
     def test_a_command_without_its_places_is_refused(self):
         with self.assertRaises(swap.Fail) as no:
             swap.fetch(LINK, self.folder, "command", "download.exe")

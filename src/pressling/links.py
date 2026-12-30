@@ -308,7 +308,7 @@ def get(paths, todo, how, command, stopping=None, progress=None, fetch=None, loo
                 out["stopped"] = True
                 break
             fails += 1
-            why = bring.plainly(ex)  # (some downloaders print colour codes)
+            why = swap.plainly(ex)  # (some downloaders print colour codes)
             record[key] = dict(state="failed", link=link, why=why, at=today)
             out["each"].append(dict(link=link, name=name_for(title, channel, key=key) if title else "", state="failed", said=why))
         else:

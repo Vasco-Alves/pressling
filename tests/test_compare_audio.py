@@ -457,6 +457,46 @@ class EndingAProgram(unittest.TestCase):
         folder = self.helper("import sys; print('no such video', file=sys.stderr)")
         self.assertIn("no such video", samerec.fetch_audio("x", folder, timeout=30)["error"])
 
+    def refusing(self, times, error="ERROR: unable to download video data: HTTP Error 403: Forbidden"):
+        """A helper that gets this error so many times, then the audio. Returns its folder, and what says how often it was asked."""
+        folder = self.helper("import json, os, sys\nruns = os.path.join(sys.argv[3], 'runs.txt')\nwith open(runs, 'a') as f:\n    f.write('x')\n"
+                             f"print(json.dumps(dict(id='x', error={error!r}) if os.path.getsize(runs) <= {times} else dict(id='x', file='a.webm')))")
+        patcher = mock.patch.object(samerec, "WAITS_S", (0, 0, 0))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return folder, lambda: os.path.getsize(os.path.join(folder, "runs.txt"))
+
+    def test_a_refused_fetch_is_asked_for_again(self):
+        folder, asked = self.refusing(2)
+        self.assertEqual(samerec.fetch_audio("x", folder, timeout=30), dict(id="x", file="a.webm"))
+        self.assertEqual(asked(), 3)
+
+    def test_a_fetch_refused_every_time_comes_back_with_the_error(self):
+        folder, asked = self.refusing(9)
+        self.assertIn("403", samerec.fetch_audio("x", folder, timeout=30)["error"])
+        self.assertEqual(asked(), 4)
+
+    def test_a_check_for_robots_is_never_asked_again(self):
+        folder, asked = self.refusing(9, "ERROR: [youtube] x: Sign in to confirm you're not a bot")
+        self.assertIn("not a bot", samerec.fetch_audio("x", folder, timeout=30)["error"])
+        self.assertEqual(asked(), 1)
+
+    def test_each_further_try_waits_first(self):
+        with mock.patch.object(samerec, "WAITS_S", (0.1, 0.2)):
+            self.assertEqual(list(samerec.tries()), [1, 2, 3])
+        self.assertGreaterEqual(time.monotonic() - self.started, 0.3)
+
+    def test_stop_ends_the_wait_for_the_next_try(self):
+        stopping, asked = threading.Event(), []
+        with mock.patch.object(samerec, "WAITS_S", (30, 30)):
+            for n in samerec.tries(stopping):
+                asked.append(n)
+                timer = threading.Timer(0.1, stopping.set)
+                timer.start()
+                self.addCleanup(timer.cancel)
+        self.assertEqual(asked, [1])
+        self.quickly()
+
     def test_a_program_that_isnt_there_is_an_error_not_a_crash(self):
         with mock.patch.object(samerec, "ytdlp_python", return_value=os.path.join(tempfile.gettempdir(), "no_such_python_here")):
             self.assertIn("error", samerec.fetch_audio("x", tempfile.gettempdir(), timeout=30))

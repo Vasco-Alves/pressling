@@ -40,12 +40,6 @@ CUT = re.compile(r"(?:radio|single|short|album)?(?:edit|mix|version|cut)|(?:(?:1
 SAME_CUT_S = 1  # how close the lengths must be for a cut one service names and the other doesn't
 ABOUT_AS_LONG_S = 20  # a version on a record this close to a brought song's length can be it (curate.MAX_GAP_S)
 TEMP_PREFIX, TEMP_SUFFIX = ".tmp_bring_", ".part"  # a song on its way into your downloads: no player or Curate lists a name like that
-COLOURS = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")  # a terminal's colour codes, which a helper or a downloader prints when colour is forced
-
-
-def plainly(said):
-    """What a helper or a downloader said, on one line and without colour codes."""
-    return " ".join(COLOURS.sub("", str(said or "")).split())
 
 
 class Stop(Exception):
@@ -202,7 +196,7 @@ def became(entry, written, here, inbox):
     (the same recording as a song of yours, id: that song), waiting (on To check), downloads (not looked up yet), gone or failed. written is the collection's
     written_from(); here and inbox are its songs in your library and in your downloads, by their paths (webapp.norm)."""
     if entry.get("state") == "failed":
-        return dict(state="failed", said=f"Couldn't be fetched: {plainly(entry.get('why')) or 'no reason given'}", id="")
+        return dict(state="failed", said=f"Couldn't be fetched: {swap.plainly(entry.get('why')) or 'no reason given'}", id="")
     made, source = written
     file = webapp.norm(entry["file"]) if isinstance(entry.get("file"), str) and entry["file"] else ""
     song, got = (here.get(made.get(file, "")), inbox.get(file)) if file else (None, None)  # (the latest copy written from it: it may have been written again since)
@@ -236,7 +230,7 @@ def rows(collection, playlist):
         if state == "yours":
             continue
         said = (became(entry, written, here, inbox)["said"] if state == "brought" else entry.get("why") or "No official upload on YouTube." if state == "none"
-                else f"Couldn't be fetched last time: {plainly(entry.get('why'))}" if entry.get("state") == "failed" else "")
+                else f"Couldn't be fetched last time: {swap.plainly(entry.get('why'))}" if entry.get("state") == "failed" else "")
         url = str(entry.get("url") or "")
         out.append(dict(id=i, name=song_name(song), secs=song["secs"], state=state, said=said, url=url if WATCH.fullmatch(url) else ""))
     return dict(playlist=name, songs=out)
@@ -274,7 +268,7 @@ def same_song(line, song, gap=0):
 
 def _trouble(answer):
     """What went wrong asking YouTube, in a few words."""
-    why = plainly(answer.get("error")) if isinstance(answer, dict) else ""
+    why = swap.plainly(answer.get("error")) if isinstance(answer, dict) else ""
     return f"YouTube couldn't be asked just now ({why[:160]})." if why else "YouTube couldn't be asked just now."
 
 

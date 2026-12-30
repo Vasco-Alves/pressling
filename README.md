@@ -306,7 +306,8 @@ game; on any other song it's **It's from a game or film…**, under **I know wha
 version**. Under **Settings → Better copies** you can let Pressling do the swap itself: choose how it fetches the copy, with your own
 downloader (the command you'd type, with `{url}` where the link goes and `{folder}` where it saves the song) or with yt-dlp. Then that
 button fetches it, checks that it's the same recording as yours and not worse, and swaps it in with the same tags, cover and name. Your
-old copy goes to `Set aside`. If anything is doubtful nothing changes, and the song stays on To check with the reason.
+old copy goes to `Set aside`. If anything is doubtful nothing changes, and the song stays on To check with the reason. YouTube refuses
+a download now and then, so a refused one is asked for again, up to four times in about a minute.
 
 Optional `[paths]` keys feed the To check page: `review` (a folder of songs waiting for a decision) and `review_list` (a Markdown
 file with one `- **Artist - Title**: reason` per song).
