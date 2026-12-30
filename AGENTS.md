@@ -393,6 +393,9 @@ JSON-aware tool: if it stops being valid JSON, the page refuses to save answers 
   the right record. `scan` looks wider.
 - **Uploader junk.** YouTube channel names end up as the artist tag; video titles carry "(Acid 1996)",
   "(CLASSIC 1994)", catalog numbers and "320 Kbps". None of it belongs in tags or filenames.
+- **A music note for a dash.** An upload of DJ Sharpnel's Apetenodytes Disco Type.4.0 is called "APETENODYTES DISCO TYPE.4.0 ♪ DJ SHARPNEL":
+  the title, a music note, the artist. In a name with no " - ", a note between two names, with a space on each side, counts as the dash, and the
+  name turned round finds the song. A note at either end, or with no space beside it, is part of the name.
 - **Mislabels.** Trance tracks are often uploaded under famous DJs' names. Fingerprint against official uploads
   before trusting an artist you can't find.
 - **What AcoustID hears.** Over a library of 1,032 verified songs, AcoustID knew 596 (58%) and agreed with 493 of

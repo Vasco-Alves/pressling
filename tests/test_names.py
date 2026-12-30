@@ -142,6 +142,17 @@ class WhatANameKeeps(unittest.TestCase):
         for dash in ("-", "–", "—", "－", "‐", "―", "−"):
             self.assertEqual(said(f"Artist {dash} Song"), ("Artist", "Song"), dash)
 
+    def test_a_music_note_between_two_names_splits_it_like_a_dash(self):
+        self.assertEqual(said("APETENODYTES DISCO TYPE.4.0 ♪ DJ SHARPNEL"), ("APETENODYTES DISCO TYPE.4.0", "DJ SHARPNEL"), "the title first: turned round later")
+        for note in ("♫", "♬", "♩", "🎵", "🎶", "♪♪"):
+            self.assertEqual(said(f"Artist {note} Song"), ("Artist", "Song"), note)
+        self.assertEqual(said("♪ Artist ♪ Song ♪"), ("Artist", "Song"), "a note at either end is only decoration")
+
+    def test_a_music_note_anywhere_else_is_part_of_the_name(self):
+        for name, artist, title in (("Love♪Song", "", "Love♪Song"), ("♪ Song ♪", "", "♪ Song ♪"), ("A - Song ♪ Other", "A", "Song ♪ Other"),
+                                    ("One ♪ Two ♪ Three", "", "One ♪ Two ♪ Three")):
+            self.assertEqual(said(name), (artist, title), name)
+
     def test_wide_brackets_are_brackets(self):
         info = read("Artist ＆ Friend - Song （Extended Mix） ［HQ］")
         self.assertEqual((info["artist"], info["title"], info["search_title"], info["mix"]), ("Artist & Friend", "Song (Extended Mix)", "Song", "Extended Mix"))
@@ -160,6 +171,18 @@ class WhatANameKeeps(unittest.TestCase):
         for name, artist, title in (("A - Song", "A", "Song"), ("A - Song (2)", "A", "Song (2)"), ("Trash + Burn - T.A. 140", "Trash + Burn", "T.A. 140"), ("OXL - Don't U Harm My TB 303", "OXL", "Don't U Harm My TB 303"),
                                     ("Ben Fraser - 2424 - Scythe Squadron 09", "Ben Fraser", "2424"), ("Kernkraft 400", "", "Kernkraft 400"), ("Cafe del Mar '98", "", "Cafe del Mar '98"), ("A - Love = Pain", "A", "Love = Pain")):
             self.assertEqual(said(name), (artist, title), name)
+
+
+class AMusicNoteBetweenTwoNames(WithDiscogs):
+    def test_the_title_first_is_found_turned_round(self):
+        item = dict(parse.parse("APETENODYTES DISCO TYPE.4.0 ♪ DJ SHARPNEL", {}), tag_artist="", tag_title="")
+        self.assertEqual([(r["search_artist"], r["search_title"]) for r in curate.other_readings(item)], [("DJ SHARPNEL", "APETENODYTES DISCO TYPE.4.0")])
+
+    def test_such_a_song_goes_in_by_itself(self):
+        self.file("Song ♪ A")
+        self.fake.add("A", "The Record", [("A1", "Song", LENGTH)])
+        self.run_it()
+        self.assertEqual(self.in_library(), ["Acid/A - Song.mp3"])
 
 
 class TheOtherReadingOfAYear(WithDiscogs):

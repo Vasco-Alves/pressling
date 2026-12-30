@@ -28,6 +28,8 @@ YEAR = r"(?:19|20)\d\d"
 NOTE_WORD = r"(?>" + YEAR + r"(?!\d)|'?\d\d(?!\d)|" + GENRE_WORDS + r")"  # each word is taken once and not gone back on, or a long bracket of them that never closes is tried every possible way
 NOTE = re.compile(r"[\(\[]\s*(" + NOTE_WORD + r"(?:[\s,/]*+" + NOTE_WORD + r")*+)\s*[\)\]]", re.I)  # a note of years and genres and nothing else: (Acid 1996) (CLASSIC 1994) ('94 CLASSIC) [1993] (95 Acid, Psy) (1995). Not (303) or (Acid Mix)
 SIDE = r"\((?:[A-D]\d?)\)"  # "(B1)": which side of the record
+MUSIC_NOTES = "♪♫♬♩🎵🎶"
+BETWEEN_NOTES = re.compile(r"\s+[" + MUSIC_NOTES + r"]+\s+")  # a music note with a space on each side: "TITLE ♪ ARTIST"
 JOINER = re.compile(r"&|feat\.?|(?<!\d )ft\.?|featuring|vs\.?", re.I)  # a word that joins two names ("Ft." after a number is feet: 10 Ft. Ganja Plant)
 
 
@@ -46,6 +48,16 @@ def clean(s):
         s = s.replace(a, b)
     s = s.replace(" -- ", " - ").replace("--", " - ")
     return re.sub(r"\s+", " ", s).strip()
+
+
+def between_notes(name):
+    """A name with a music note between its two names read as one with a dash there: "APETENODYTES DISCO TYPE.4.0 ♪ DJ SHARPNEL", an upload of 2009 that
+    Curate couldn't read. Only in a name with no " - " of its own, and only between two names: a note at either end is decoration, and one with no space
+    beside it is part of the title. Which of the two is the artist is found as for any name: here the title comes first, and the name turned round finds it."""
+    if " - " in name:
+        return name
+    parts = [p.strip() for p in BETWEEN_NOTES.split(name.strip(MUSIC_NOTES + " "))]
+    return " - ".join(parts) if len(parts) == 2 and all(parts) else name
 
 
 def a_year(text):
@@ -93,7 +105,7 @@ def split_name(s):
 def parse(base, tags):
     year = None
     genre = None
-    s = clean(base)
+    s = between_notes(clean(base))
     t_artist, t_title = clean(tags.get("artist", "")), clean(tags.get("title", ""))
     uploader = None
     # yt uploader stored as artist while the YouTube title holds "Artist - Title"
